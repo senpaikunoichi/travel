@@ -15,9 +15,10 @@ function boolean(value, fallback, name) {
 }
 
 function webhookToken(value) {
-  return typeof value === 'string' ? value.trim() : '';
+  if (!value) return '';
+  if (!/^[A-Za-z0-9_-]{24,128}$/.test(value)) throw new Error('WHATSAPP_WEBHOOK_TOKEN debe tener entre 24 y 128 letras, números, _ o -.');
+  return value;
 }
-
 function loadConfig(env = process.env) {
   const production = env.NODE_ENV === 'production';
   const origins = (env.CORS_ORIGINS || (production ? '' : 'http://localhost:5173,http://127.0.0.1:5173')).split(',').map(s => s.trim()).filter(Boolean);

@@ -1,13 +1,16 @@
+import process from 'node:process'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  // Fecha de la compilación: se muestra junto a «Actualizar app» para saber qué versión tiene cada teléfono.
+  define: { 'import.meta.env.VITE_BUILD': JSON.stringify(new Date().toISOString()) },
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      registerType: 'prompt',
+      injectRegister: false,
       manifest: {
         id: '/',
         name: 'Mantenimiento Travel Trans',
@@ -18,8 +21,8 @@ export default defineConfig({
         scope: '/',
         display: 'standalone',
         orientation: 'any',
-        background_color: '#2b2a29',
-        theme_color: '#2b2a29',
+        background_color: '#161618',
+        theme_color: '#161618',
         categories: ['business', 'productivity'],
         icons: [
           { src: '/pwa-64x64.png', sizes: '64x64', type: 'image/png' },
@@ -33,8 +36,9 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
         cleanupOutdatedCaches: true,
+        // Modo aviso: la versión nueva espera hasta que la app la aplique (sola si no hay nada abierto, o con «Actualizar»).
         clientsClaim: true,
-        skipWaiting: true,
+        skipWaiting: false,
         runtimeCaching: [
           {
             urlPattern: /^https?:\/\/[^/]+\/(?:api|uploads)\//,
@@ -44,5 +48,6 @@ export default defineConfig({
       },
     }),
   ],
-  server: { proxy: { '/api': 'http://localhost:5000', '/uploads': 'http://localhost:5000' } },
+  // API_PROXY permite apuntar el servidor de desarrollo a otro puerto del backend.
+  server: { proxy: { '/api': process.env.API_PROXY || 'http://127.0.0.1:5000', '/uploads': process.env.API_PROXY || 'http://127.0.0.1:5000' } },
 })

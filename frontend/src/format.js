@@ -8,5 +8,48 @@ export const dateTime = value => {
   return new Date(normalized).toLocaleString('es-CL', { timeZone: 'America/Santiago', dateStyle: 'short', timeStyle: 'short' })
 }
 export const roles = { admin: 'Administrador', encargado: 'Encargado', jefe: 'Jefe', mecanico: 'Mecánico' }
+export const priorities = { baja: 'Baja', media: 'Media', alta: 'Alta', urgente: 'Urgente' }
+export const kinds = { preventiva: 'Preventiva', correctiva: 'Correctiva', inspeccion: 'Inspección' }
+export const quoteStates = { pendiente: 'Por aprobar', aprobada: 'Aprobada', rechazada: 'Rechazada', recibida: 'Recibida' }
+export const partStates = { pendiente: 'Por retirar', retirado: 'Retirado', faltante: 'No hay repuesto' }
+export const isVideo = path => /\.(mp4|mov|webm)$/i.test(path || '')
+export const UNITS = ['unidad', 'litro', 'juego', 'kit', 'par', 'metro', 'galón', 'caja', 'set', 'kilo']
+export const qty = value => Number(value).toLocaleString('es-CL', { maximumFractionDigits: 2 })
+export const withUnit = (value, unit = 'unidad') => {
+  const n = Number(value), u = String(unit || 'unidad')
+  const plural = n === 1 ? u : /[aeiouáéíóú]$/i.test(u) || /t$/i.test(u) ? `${u}s` : /ón$/i.test(u) ? `${u.slice(0, -2)}ones` : `${u}es`
+  return `${qty(n)} ${plural}`
+}
+export const km = value => value == null ? 'Sin dato' : `${Number(value).toLocaleString('es-CL')} km`
+export const thisMonth = () => today().slice(0, 7)
+
 // Fecha local de Chile en AAAA-MM-DD, igual que el backend.
 export const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago' }).format(new Date())
+
+export function periods(day = today()) {
+  const iso = d => d.toISOString().slice(0, 10)
+  const [y, m, d] = day.split('-').map(Number)
+  return [
+    ['Últimos 7 días', iso(new Date(Date.UTC(y, m - 1, d - 6))), day],
+    ['Este mes', iso(new Date(Date.UTC(y, m - 1, 1))), day],
+    ['Mes anterior', iso(new Date(Date.UTC(y, m - 2, 1))), iso(new Date(Date.UTC(y, m - 1, 0)))],
+    ['Este año', `${y}-01-01`, day],
+    ['Año anterior', `${y - 1}-01-01`, `${y - 1}-12-31`],
+  ]
+}
+
+const purchaseStage = { pendiente: 'Cotizado: esperando la aprobación del jefe', aprobada: 'Aprobado: esperando que el supervisor lo compre', rechazada: 'Cotización rechazada: se cotizará de nuevo' }
+export const stageOf = line => line.estado === 'faltante' ? purchaseStage[line.estado_compra] || 'Por cotizar: el supervisor está buscando precios' : null
+
+export function fuelPeriods(day = today()) {
+  const iso = d => d.toISOString().slice(0, 10)
+  const [y, m, d] = day.split('-').map(Number)
+  const dow = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7
+  return [
+    ['Esta semana', iso(new Date(Date.UTC(y, m - 1, d - dow))), day],
+    ['Semana pasada', iso(new Date(Date.UTC(y, m - 1, d - dow - 7))), iso(new Date(Date.UTC(y, m - 1, d - dow - 1)))],
+    ['Este mes', iso(new Date(Date.UTC(y, m - 1, 1))), day],
+    ['Mes anterior', iso(new Date(Date.UTC(y, m - 2, 1))), iso(new Date(Date.UTC(y, m - 1, 0)))],
+    ['Últimos 30 días', iso(new Date(Date.UTC(y, m - 1, d - 29))), day],
+  ]
+}

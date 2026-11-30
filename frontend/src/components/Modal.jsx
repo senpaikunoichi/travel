@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-export default function Modal({ children, onClose, title }) {
+export default function Modal({ children, onClose, title, className = '' }) {
   const ref = useRef(null)
   useEffect(() => {
     const previous = document.activeElement
@@ -14,7 +14,7 @@ export default function Modal({ children, onClose, title }) {
       previous?.focus()
     }
   }, [])
-  return <dialog ref={ref} className="detail-dialog" aria-label={title} onCancel={event => { event.preventDefault(); onClose() }}>
+  return <dialog ref={ref} className={`detail-dialog ${className}`.trim()} aria-label={title} onCancel={event => { event.preventDefault(); onClose() }}>
     {children}
   </dialog>
 }

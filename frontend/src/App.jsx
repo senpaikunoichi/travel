@@ -1,8 +1,11 @@
 import { useState, useEffect } from 'react'
 import axios from './api'
 import Dashboard from './Dashboard'
+import UpdateBanner, { UpdateApp } from './components/UpdateBanner'
+import ErrorBoundary from './components/ErrorBoundary'
+import { installErrorReporting } from './report'
 import InstallPwa from './components/InstallPwa'
-import { Button, Field, Logo } from './components/UI'
+import { Button, Field, Logo, ThemeSwitch } from './components/UI'
 
 // El jefe no tiene permiso para aplazar tareas; los demás roles verifican vencidas al entrar.
 async function checkOverdue(usuario) {
@@ -88,7 +91,8 @@ function App() {
   }
 
   if (usuario) {
-    return <><Dashboard usuario={usuario} onLogout={handleLogout} onUpdateUser={handleProfileUpdate} initialNotice={startupNotice} /><InstallPwa /></>
+    installErrorReporting()
+    return <><ErrorBoundary><Dashboard usuario={usuario} onLogout={handleLogout} onUpdateUser={handleProfileUpdate} initialNotice={startupNotice} /></ErrorBoundary><InstallPwa /><UpdateBanner /></>
   }
 
   if (checking) {
@@ -98,8 +102,8 @@ function App() {
   return (
     <div className="login-page">
       <div className="login-card">
-        <Logo className="login-logo" />
-        <p className="eyebrow">GESTIÓN DE FLOTA</p>
+        <Logo full className="login-logo" />
+        <p className="eyebrow">Gestión de flota</p>
         <h1>Mantenimiento</h1>
         <p className="login-description">Ingresa para gestionar las tareas y el mantenimiento de nuestra flota.</p>
         {error && <p role="alert" className="notice notice-error">{error}</p>}
@@ -108,6 +112,7 @@ function App() {
           <Field label="Contraseña" autoComplete="current-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required />
           <Button type="submit" disabled={loading} className="button button-primary button-block">{loading ? 'Ingresando…' : 'Iniciar sesión'}</Button>
         </form>
+        <div className="login-theme"><ThemeSwitch /><UpdateApp /></div>
         <InstallPwa />
         <p className="login-footer">Travel Trans Logística · Transporte y logística</p>
       </div>

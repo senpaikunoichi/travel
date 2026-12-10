@@ -118,7 +118,7 @@ export default function TaskDetail({ task, role, busy, notice, onClose, onAction
   }
 
   return <>
-  <Modal title={`Detalle: OT ${task.id} · ${task.tipo_tarea}`} className={mechanic ? 'mechanic-task-detail-dialog' : ''} onClose={onClose}>
+  <Modal title={`Detalle: OT ${task.id} · ${task.tipo_tarea}`} className={mechanic ? 'mechanic-task-detail-dialog' : manages ? 'manager-task-detail-dialog' : ''} onClose={onClose}>
     <div className="modal-content">
     {mechanic ? <header className="mechanic-detail-header">
         <div className="mechanic-detail-header-first">
@@ -159,6 +159,19 @@ export default function TaskDetail({ task, role, busy, notice, onClose, onAction
       {!mechanic && task.descripcion && <p className="detail-description">{task.descripcion}</p>}
       {task.nota_rechazo && task.estado !== 'Aprobada' && <div className="rejection-notice" role="note"><strong>Corrección solicitada por el encargado</strong><p>{task.nota_rechazo}</p><small>{task.fecha_rechazo ? `${dateTime(task.fecha_rechazo)} · ` : ''}Rechazo n.º {task.veces_rechazada || 1}</small></div>}
       {!mechanicWorkflow && task.observaciones && <p className="detail-meta"><strong>Observaciones registradas:</strong> {task.observaciones}</p>}
+      {!mechanicWorkflow && manages && !demoMode && <section className="detail-section mechanic-checklist-review-section">
+        <h3>Checklist de cierre del mecánico</h3>
+        <TaskChecklist task={task} editable={false} onAction={onAction} office showAllItems />
+      </section>}
+      {!mechanicWorkflow && manages && !demoMode && <section className="detail-section mechanic-advance-review-section">
+        <h3>Avances y observaciones del mecánico</h3>
+        {detail?.avances.length ? <ol className="mechanic-advance-review-list">{detail.avances.map(advance => <li key={advance.id}>
+          <header><strong>{advance.accion}</strong><time>{dateTime(advance.created_at)}</time></header>
+          <p className="mechanic-advance-by">Mecánico: {advance.mecanico}</p>
+          <p>{advance.nota}</p>
+          {advance.fotos?.length > 0 && <div className="mechanic-advance-photos">{advance.fotos.map(photo => <a key={photo.id} href={serverUrl + photo.ruta_archivo} target="_blank" rel="noreferrer"><img loading="lazy" src={serverUrl + photo.ruta_archivo} alt={`Foto del avance ${advance.accion}`} /></a>)}</div>}
+        </li>)}</ol> : <Empty>No hay avances ni observaciones registradas por el mecánico.</Empty>}
+      </section>}
       {mechanic && !mechanicWorkflow && <section id={`mechanic-checklist-${task.id}`} className="detail-section mechanic-checklist-section">
         <h3>Checklist y observaciones</h3>
         {!demoMode && <TaskChecklist task={task} editable={task.estado === 'En_Trabajo'} onAction={onAction} onChange={onChecklistChange} />}

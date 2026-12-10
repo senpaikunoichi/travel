@@ -21,7 +21,7 @@ function Issues({ template, checklist }) {
 }
 
 // Checklist de salida de una OT: el mecánico lo llena al terminar; la oficina lo ve y lo descarga.
-export function TaskChecklist({ task, editable, onAction, onChange, onProgress, onEditingChange, showProgress = true, startLabel = 'Llenar checklist', savedLabel = 'Editar checklist', office = false, inline = false }) {
+export function TaskChecklist({ task, editable, onAction, onChange, onProgress, onEditingChange, showProgress = true, startLabel = 'Llenar checklist', savedLabel = 'Editar checklist', office = false, inline = false, showAllItems = false }) {
   const [template, setTemplate] = useState(null)
   const [saved, setSaved] = useState(undefined)
   const [form, setForm] = useState(null)
@@ -173,10 +173,65 @@ export function TaskChecklist({ task, editable, onAction, onChange, onProgress, 
     <p className="detail-meta">Si marcas una falla o escribes una observación, al supervisor le llega un aviso.</p>
   </form>
 
+  const okCount = saved?.items.filter(item => item.estado === 'ok').length || 0
+  const failureCount = saved?.items.filter(item => item.estado === 'falla').length || 0
+  const naCount = saved?.items.filter(item => item.estado === 'na').length || 0
+
   return <div className="checklist-summary">
     {saved ? <>
-      <p className="detail-meta">Llenado por {saved.responsable || '—'} · {dateTime(saved.updated_at || saved.created_at)}{saved.fallas ? ` · ${saved.fallas} con falla` : ''}</p>
-      <Issues template={template} checklist={saved} />
+      {showAllItems ? <div className="checklist-review">
+        <div className="checklist-review-header">
+          <div>
+            <span className="checklist-review-eyebrow">Checklist de salida</span>
+            <strong>{saved.responsable || 'Mecánico responsable'}</strong>
+            <small>{dateTime(saved.updated_at || saved.created_at)}</small>
+          </div>
+          <div className={`checklist-result ${failureCount ? 'has-failures' : 'is-good'}`}>
+            <span>{failureCount ? '!' : '✓'}</span>
+            <div><strong>{failureCount ? `${failureCount} observada${failureCount === 1 ? '' : 's'}` : 'Todo bien'}</strong><small>{failureCount ? 'Revisar fallas' : 'Sin fallas'}</small></div>
+          </div>
+        </div>
+        <div className="checklist-review-stats" aria-label="Resumen del checklist">
+          <div><strong>{okCount}</strong><span>OK</span></div>
+          <div className="is-failure"><strong>{failureCount}</strong><span>Fallas</span></div>
+          <div><strong>{naCount}</strong><span>N/A</span></div>
+          <div><strong>{saved.items.length}</strong><span>Ítems</span></div>
+        </div>
+        {template.map(group => {
+          const groupFailureCount = group.items.filter(item => saved.items.find(savedItem => savedItem.codigo === item.codigo)?.estado === 'falla').length
+          const groupOkCount = group.items.filter(item => saved.items.find(savedItem => savedItem.codigo === item.codigo)?.estado === 'ok').length
+          return <details key={group.titulo} className="checklist-review-group" open>
+          <summary>
+            <span className="checklist-group-title">{group.titulo}</span>
+            <span className="checklist-group-progress">{groupOkCount}/{group.items.length} OK{groupFailureCount > 0 && <b>{groupFailureCount} falla{groupFailureCount === 1 ? '' : 's'}</b>}</span>
+          </summary>
+          <ul>
+            {group.items.map(item => {
+              const result = saved.items.find(savedItem => savedItem.codigo === item.codigo)
+              const state = result?.estado
+              const observation = result?.obs
+              return <li key={item.codigo} className={state === 'falla' ? 'is-fault' : ''}>
+                <span className="checklist-review-code">{item.codigo}</span>
+                <div className="checklist-review-item">
+                  <strong>{item.nombre}</strong>
+                  {observation && <p><span>Observación</span>{observation}</p>}
+                </div>
+                <span className={`checklist-review-state state-${state || 'pendiente'}`} aria-label={`Estado: ${state === 'ok' ? 'OK' : state === 'na' ? 'N/A' : state === 'falla' ? 'Falla' : 'Sin revisar'}`}>
+                  <i aria-hidden="true">{state === 'ok' ? '✓' : state === 'na' ? '—' : state === 'falla' ? '!' : '?'}</i>
+                  {state === 'ok' ? 'OK' : state === 'na' ? 'N/A' : state === 'falla' ? 'Falla' : 'Sin revisar'}
+                </span>
+              </li>
+            })}
+          </ul>
+        </details>
+        })}
+        {saved.items.filter(item => !template.flatMap(group => group.items).some(templateItem => templateItem.codigo === item.codigo)).map(item => <div className="checklist-review-extra" key={item.codigo}>
+          <strong>{item.codigo} {nameOf(template, item.codigo)}</strong>
+          <span>{item.estado === 'falla' ? 'Falla' : item.estado === 'ok' ? 'OK' : item.estado === 'na' ? 'N/A' : 'Sin revisar'}</span>
+          {item.obs && <p>{item.obs}</p>}
+        </div>)}
+        {saved.observaciones && <div className="checklist-general-observation"><strong>Observaciones generales del mecánico</strong><p>{saved.observaciones}</p></div>}
+      </div> : <Issues template={template} checklist={saved} />}
     </> : <p className="detail-meta">{editable ? 'Revisa los 22 puntos de la hoja antes de entregar el camión.' : 'Aún sin checklist.'}</p>}
     <div className="actions">
       {editable && <Button variant={saved ? 'success' : 'primary'} onClick={start}>{saved ? savedLabel : startLabel}</Button>}

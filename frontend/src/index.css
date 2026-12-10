@@ -80,6 +80,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .spinner { width: 22px; height: 22px; border: 3px solid #e7e4e0; border-top-color: var(--brand); border-radius: 50%; animation: spin .8s linear infinite; }
 .request-status { position: fixed; bottom: 20px; right: 20px; background: var(--ink); color: white; border-left: 4px solid var(--brand); border-radius: 8px; padding: 12px 20px; z-index: 60; box-shadow: 0 8px 24px #0003; }
 .detail-dialog { width: min(720px, calc(100% - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow-y: auto; overscroll-behavior: contain; border: 0; border-top: 5px solid var(--brand); border-radius: 16px; box-shadow: 0 24px 80px #0004; }
+.detail-dialog.manager-task-detail-dialog { width: min(820px, calc(100% - 32px)); }
 .detail-dialog::backdrop { background: #1d1c1bb8; }
 .modal-content { padding: 28px; }
 
@@ -219,6 +220,60 @@ progress { width: 100px; height: 8px; accent-color: var(--brand); }
 .repair-evidence-section { border-left: 4px solid #365f91; }
 .invoice-section { border-left: 4px solid #8a5a18; }
 .task-review-section { border-left: 4px solid #694298; }
+.mechanic-checklist-review-section { border-left: 4px solid #1f7a4c; }
+.mechanic-advance-review-section { border-left: 4px solid #2563eb; }
+.checklist-review { display: grid; gap: 14px; }
+.checklist-review-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid #334155; border-radius: 12px; background: linear-gradient(135deg, #202936, #17202c); }
+.checklist-review-header > div:first-child { display: grid; gap: 3px; min-width: 0; }
+.checklist-review-header strong { color: #f8fafc; }
+.checklist-review-header small { color: #94a3b8; }
+.checklist-review-eyebrow { color: #60a5fa; font-size: .68rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.checklist-result { display: flex; align-items: center; gap: 8px; min-width: 132px; padding: 8px 10px; border-radius: 10px; }
+.checklist-result > span { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border-radius: 50%; font-size: 1.1rem; font-weight: 900; }
+.checklist-result div { display: grid; gap: 1px; }
+.checklist-result strong { font-size: .78rem; }
+.checklist-result small { color: inherit; opacity: .75; }
+.checklist-result.is-good { color: #bbf7d0; background: #14532d66; }
+.checklist-result.is-good > span { color: #052e16; background: #4ade80; }
+.checklist-result.has-failures { color: #fed7aa; background: #7c2d1266; }
+.checklist-result.has-failures > span { color: #431407; background: #fb923c; }
+.checklist-review-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.checklist-review-stats div { display: grid; gap: 2px; justify-items: center; padding: 9px 6px; border: 1px solid #334155; border-radius: 10px; background: #1f2937; }
+.checklist-review-stats strong { color: #60a5fa; font-size: 1.15rem; }
+.checklist-review-stats span { color: #94a3b8; font-size: .68rem; font-weight: 800; text-transform: uppercase; }
+.checklist-review-stats .is-failure strong { color: #fb923c; }
+.checklist-review-group { overflow: hidden; border: 1px solid #334155; border-radius: 12px; background: #111827; }
+.checklist-review-group summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 52px; padding: 12px 14px; cursor: pointer; list-style: none; background: #1f2937; }
+.checklist-review-group summary::-webkit-details-marker { display: none; }
+.checklist-review-group summary::after { content: '⌄'; order: 3; color: #94a3b8; font-size: 1.1rem; transition: transform .16s ease; }
+.checklist-review-group:not([open]) summary::after { transform: rotate(-90deg); }
+.checklist-group-title { flex: 1; color: #f8fafc; font-size: .82rem; font-weight: 800; }
+.checklist-group-progress { display: flex; align-items: center; gap: 7px; color: #94a3b8; font-size: .68rem; font-weight: 700; }
+.checklist-group-progress b { padding: 3px 6px; border-radius: 999px; color: #fed7aa; background: #7c2d12; font-size: .64rem; }
+.checklist-review-group ul { display: grid; gap: 7px; padding: 8px; margin: 0; list-style: none; }
+.checklist-review-group li { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 58px; padding: 8px 9px; border: 1px solid #303a49; border-left-width: 3px; border-radius: 9px; background: #18212e; }
+.checklist-review-group li.is-fault { border-left-color: #f97316; background: linear-gradient(90deg, #7c2d1238, #18212e 32%); }
+.checklist-review-code { display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid #475569; border-radius: 8px; color: #93c5fd; background: #111827; font-size: .72rem; font-weight: 900; }
+.checklist-review-item { display: grid; gap: 5px; min-width: 0; }
+.checklist-review-item strong { color: #e5e7eb; font-size: .78rem; line-height: 1.25; }
+.checklist-review-item p { display: grid; gap: 2px; padding: 7px 8px; border-radius: 7px; color: #fed7aa; background: #43140766; font-size: .72rem; line-height: 1.35; white-space: pre-wrap; }
+.checklist-review-item p span { color: #fb923c; font-size: .61rem; font-weight: 900; text-transform: uppercase; }
+.checklist-review-state { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 68px; padding: 6px 7px; border-radius: 999px; font-size: .68rem; font-weight: 900; text-transform: uppercase; }
+.checklist-review-state i { display: grid; width: 17px; height: 17px; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-size: .65rem; font-style: normal; line-height: 1; }
+.checklist-review-state.state-ok { color: #14532d; background: #86efac; }
+.checklist-review-state.state-falla { color: #431407; background: #fdba74; }
+.checklist-review-state.state-na { color: #334155; background: #cbd5e1; }
+.checklist-review-state.state-pendiente { color: #78350f; background: #fde68a; }
+.checklist-review-extra, .checklist-general-observation { padding: 12px; border: 1px solid #334155; border-radius: 10px; background: #18212e; }
+.checklist-review-extra { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+.checklist-review-extra p, .checklist-general-observation p { grid-column: 1 / -1; color: #cbd5e1; white-space: pre-wrap; }
+.checklist-general-observation { display: grid; gap: 6px; border-left: 3px solid #60a5fa; }
+.checklist-general-observation strong { color: #bfdbfe; }
+.mechanic-advance-review-list { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
+.mechanic-advance-review-list li { padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: white; }
+.mechanic-advance-review-list li > header { display: flex; justify-content: space-between; gap: 10px; }
+.mechanic-advance-review-list li > header time { color: var(--muted); font-size: .78rem; }
+.mechanic-advance-review-list li > p:not(.mechanic-advance-by) { margin-top: 8px !important; white-space: pre-wrap; }
 .rejection-form { display: grid; gap: 12px; padding-top: 16px; margin-top: 4px; border-top: 1px solid var(--border); }
 .rejection-form .button { justify-self: start; }
 .rejection-notice { margin: 18px 0 4px; padding: 16px 18px; border: 1px solid #efbaba; border-left: 4px solid var(--brand); border-radius: 9px; background: #fff5f5; color: #792020; }
@@ -2198,6 +2253,16 @@ body:has(.detail-dialog[open]) .pwa-install { display: none; }
 
 @media (max-width: 767px) {
   .mechanic-task-detail-dialog .modal-content { padding: 12px 16px calc(7rem + env(safe-area-inset-bottom)); }
+  .detail-dialog.manager-task-detail-dialog { width: calc(100% - 12px); max-height: calc(100dvh - 12px); }
+  .checklist-review-header { align-items: stretch; flex-direction: column; }
+  .checklist-result { width: 100%; min-width: 0; }
+  .checklist-review-stats { grid-template-columns: repeat(2, 1fr); }
+  .checklist-review-group summary { align-items: flex-start; flex-wrap: wrap; }
+  .checklist-group-progress { order: 2; }
+  .checklist-review-group summary::after { order: 3; }
+  .checklist-review-group li { grid-template-columns: 34px minmax(0, 1fr); }
+  .checklist-review-code { width: 32px; height: 32px; }
+  .checklist-review-state { grid-column: 2; justify-self: start; min-width: 64px; }
   .mechanic-detail-header { margin: -12px -16px 0; padding: 8px 16px 10px; }
   .mechanic-detail-header-meta { align-items: stretch; flex-direction: column; }
   .mechanic-detail-context-tags { min-height: 28px; }

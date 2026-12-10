@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const v = require('../validation');
 const { transaction } = require('../db');
+const { validate } = require('../services/checklist');
 
 module.exports = function tasks(pool, auth) {
   const router = Router();
@@ -57,6 +58,12 @@ module.exports = function tasks(pool, auth) {
       if (state === 'Completada') {
         const [[advance]] = await db.execute('SELECT id FROM tarea_avances WHERE id_tarea = ? LIMIT 1', [taskId]);
         if (!advance) throw new v.HttpError(409, 'Registra al menos un avance antes de finalizar la tarea.');
+        const [[checklist]] = await db.execute('SELECT items FROM checklists WHERE id_tarea = ? LIMIT 1', [taskId]);
+        if (!checklist) throw new v.HttpError(409, 'Completa y guarda el checklist antes de finalizar la tarea.');
+        let items;
+        try { items = typeof checklist.items === 'string' ? JSON.parse(checklist.items) : checklist.items; }
+        catch { throw new v.HttpError(409, 'El checklist guardado no es válido. Completa y guarda nuevamente todos los puntos.'); }
+        validate(items, v.HttpError);
       }
       await db.execute("UPDATE tareas SET estado = ?, vista_por_mecanico = IF(? = 'En_Trabajo', TRUE, vista_por_mecanico), fecha_inicio = IF(? = 'En_Trabajo', COALESCE(fecha_inicio, UTC_TIMESTAMP()), fecha_inicio), fecha_completada = COALESCE(?, fecha_completada), observaciones = COALESCE(?, observaciones) WHERE id = ?", [state, state, state, state === 'Completada' ? v.today() : null, observations, taskId]);
     });

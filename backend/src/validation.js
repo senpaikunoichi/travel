@@ -37,9 +37,15 @@ function amount(value) {
   if (!['number', 'string'].includes(typeof value) || !/^\d+(\.\d{1,2})?$/.test(String(value)) || Number(value) <= 0 || Number(value) > 99999999.99) throw new HttpError(400, 'El monto debe ser positivo y tener hasta dos decimales.');
   return Number(value).toFixed(2);
 }
+function quantity(value, label = 'Cantidad', allowZero = false) {
+  if (!['number', 'string'].includes(typeof value) || !/^\d+$/.test(String(value))) throw new HttpError(400, `${label}: ingresa un número entero.`);
+  const result = Number(value);
+  if (!Number.isSafeInteger(result) || result > 1000000 || (!allowZero && result < 1) || (allowZero && result < 0)) throw new HttpError(400, `${label}: ingresa un valor válido.`);
+  return result;
+}
 function today(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
 function tomorrow(day) { return new Date(Date.parse(`${day}T12:00:00Z`) + 86400000).toISOString().slice(0, 10); }
 function affected(result) { if (!result.affectedRows) throw new HttpError(404, 'Registro no encontrado.'); }
-module.exports = { HttpError, text, id, email, role, taskPriority, date, dateRange, amount, today, tomorrow, affected };
+module.exports = { HttpError, text, id, email, role, taskPriority, date, dateRange, amount, quantity, today, tomorrow, affected };

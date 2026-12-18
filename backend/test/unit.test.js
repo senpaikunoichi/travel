@@ -32,6 +32,8 @@ test('validación de identificadores, fechas, montos y roles', () => {
   assert.equal(v.taskPriority(), 'Media');
   assert.equal(v.taskPriority('Alta'), 'Alta');
   assert.throws(() => v.taskPriority('Urgente'), { status: 400 });
+  assert.equal(v.quantity('2'), 2);
+  for (const invalid of [0, -1, '1.5', '1e2', null, '', 1000001]) assert.throws(() => v.quantity(invalid), { status: 400 });
   for (const invalid of [-1, 0, Infinity, '1.001', '1e3', null, '', 100000000]) assert.throws(() => v.amount(invalid), { status: 400 });
   assert.equal(v.amount('123.45'), '123.45');
   assert.throws(() => v.role('superadmin'), { status: 400 });

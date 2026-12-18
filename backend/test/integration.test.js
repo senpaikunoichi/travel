@@ -114,6 +114,7 @@ test('API completa contra un esquema MySQL temporal', { skip: process.env.RUN_DB
     });
     await t.test('inventario: permisos, movimientos trazables y recepción de compra', async () => {
       assert.equal((await call('/api/inventario/repuestos', 'GET', undefined, 'mecanico')).status, 403);
+      assert.equal((await call('/api/tareas/inventario/repuestos', 'GET', undefined, 'mecanico')).status, 200);
       assert.equal((await call('/api/inventario/repuestos', 'POST', { nombre: 'Filtro de aceite', categoria: 'Filtros', codigo_qr: 'REP-FILTRO-01', stock_actual: 3, stock_minimo: 1, ubicacion: 'A-02' }, 'mecanico')).status, 403);
       assert.equal((await call('/api/inventario', 'GET', undefined, 'anonymous')).status, 401);
       assert.equal((await call('/api/inventario', 'GET', undefined, 'mecanico')).status, 403);

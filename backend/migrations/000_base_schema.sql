@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS tareas (
   fecha_creacion DATE NOT NULL,
   fecha_limite DATE NOT NULL,
   prioridad ENUM('Baja','Media','Alta') NOT NULL DEFAULT 'Media',
-  estado ENUM('Pendiente','En_Trabajo','Completada','Aprobada') NOT NULL DEFAULT 'Pendiente',
+  estado ENUM('Pendiente','En_Trabajo','Esperando_Repuesto','Completada','Aprobada') NOT NULL DEFAULT 'Pendiente',
   fecha_completada DATE NULL,
   created_by INT NOT NULL,
   vencida BOOLEAN NOT NULL DEFAULT FALSE,

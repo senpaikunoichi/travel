@@ -6,13 +6,13 @@ import { Button, Empty, Field, Status, Table } from './UI'
 import { countChecklistReady } from './checklistProgress'
 import { TaskChecklist } from './Checklist'
 
-export default function TaskDetail({ task, role, busy, notice, onClose, onAction, demoMode = false, onDemoFinish }) {
-  const [detail, setDetail] = useState(() => demoMode ? { evidence: [], expenses: [], avances: [] } : null)
+export default function TaskDetail({ task, role, busy, notice, onClose, onAction, onStartExecution, demoMode = false, onDemoFinish }) {
+  const [detail, setDetail] = useState(() => demoMode ? { evidence: [], expenses: [], avances: [], repuestos: task.repuestos || [], eventos: task.historial || [] } : null)
   const [error, setError] = useState('')
   const [file, setFile] = useState(null)
   const [files, setFiles] = useState([])
   const [fileKey, setFileKey] = useState(0)
-  const [expense, setExpense] = useState({ concepto: '', monto: '' })
+  const [expense, setExpense] = useState({ concepto: '', cantidad: '1', origen: 'Bodega', monto: '' })
   const [expenseFile, setExpenseFile] = useState(null)
   const [observations, setObservations] = useState(task.observaciones || '')
   const [checklistProgress, setChecklistProgress] = useState({ ready: 0, total: 22, saved: false })
@@ -25,17 +25,30 @@ export default function TaskDetail({ task, role, busy, notice, onClose, onAction
   const [pendingAdvanceId, setPendingAdvanceId] = useState(null)
   const [rejectionNote, setRejectionNote] = useState('')
   const [manual, setManual] = useState({ concepto: '', monto: '', fecha: today() })
+  const [pauseModalOpen, setPauseModalOpen] = useState(false)
+  const [missingPart, setMissingPart] = useState('')
+  const [missingUrgent, setMissingUrgent] = useState(false)
+  const [inventory, setInventory] = useState([])
+  const [inventoryQuery, setInventoryQuery] = useState('')
+  useEffect(() => {
+    let active = true
+    request('get', '/api/tareas/inventario/repuestos').then(result => {
+      if (active) setInventory(result.repuestos || [])
+    }).catch(() => { if (active) setInventory([]) })
+    return () => { active = false }
+  }, [])
   const photoPreview = useMemo(() => advanceFile ? URL.createObjectURL(advanceFile) : '', [advanceFile])
   useEffect(() => () => { if (photoPreview) URL.revokeObjectURL(photoPreview) }, [photoPreview])
   const mechanic = role === 'mecanico'
   const mechanicWorkflow = mechanic && task.estado === 'En_Trabajo'
   const manages = role === 'encargado' || role === 'admin'
-  const repairEvidence = detail?.evidence.filter(item => item.tipo === 'foto') || []
-  const expenseReceipts = detail?.evidence.filter(item => item.tipo === 'boleta') || []
-  const invoices = detail?.evidence.filter(item => item.tipo === 'factura' || item.tipo === 'boleta') || []
-  const mechanicExpenses = detail?.expenses.filter(item => item.tipo === 'mecanico') || []
-  const invoiceExpenses = detail?.expenses.filter(item => item.tipo === 'factura') || []
-  const taskTotal = detail?.expenses.reduce((sum, item) => sum + (Number(item.monto) || 0), 0) || 0
+  const reviewModal = !mechanicWorkflow && (manages || mechanic)
+  const repairEvidence = detail?.evidence?.filter(item => item.tipo === 'foto') || []
+  const expenseReceipts = detail?.evidence?.filter(item => item.tipo === 'boleta') || []
+  const invoices = detail?.evidence?.filter(item => item.tipo === 'factura' || item.tipo === 'boleta') || []
+  const mechanicExpenses = detail?.expenses?.filter(item => item.tipo === 'mecanico') || []
+  const invoiceExpenses = detail?.expenses?.filter(item => item.tipo === 'factura') || []
+  const taskTotal = detail?.expenses?.reduce((sum, item) => sum + (Number(item.monto) || 0), 0) || 0
   const onChecklistChange = useCallback(checklist => {
     setChecklistProgress(current => ({
       ...current,
@@ -45,10 +58,10 @@ export default function TaskDetail({ task, role, busy, notice, onClose, onAction
   }, [])
   const onChecklistProgress = useCallback(progress => setChecklistProgress(progress), [])
   const fetchDetail = useCallback(async () => {
-    if (demoMode) return { evidence: [], expenses: [], avances: [] }
-    const [evidence, expenses, advances] = await Promise.all([request('get', `/api/evidencia/${task.id}`), request('get', `/api/gastos/${task.id}`), request('get', `/api/tareas/${task.id}/avances`)])
-    return { evidence: evidence.evidencias, expenses: expenses.gastos, avances: advances.avances }
-  }, [demoMode, task.id])
+    if (demoMode) return { evidence: [], expenses: [], avances: [], repuestos: task.repuestos || [], eventos: task.historial || [] }
+    const [evidence, expenses, advances, events, purchases] = await Promise.all([request('get', `/api/evidencia/${task.id}`), request('get', `/api/gastos/${task.id}`), request('get', `/api/tareas/${task.id}/avances`), request('get', `/api/tareas/${task.id}/eventos`), request('get', `/api/tareas/${task.id}/compras`)])
+    return { evidence: evidence.evidencias, expenses: expenses.gastos, avances: advances.avances, eventos: events.eventos, repuestos: purchases.repuestos || [] }
+  }, [demoMode, task.id, task.historial, task.repuestos])
   const refresh = async () => {
     setError('')
     try { setDetail(await fetchDetail()) } catch { setError('No pudimos cargar los detalles de esta tarea.') }
@@ -72,7 +85,7 @@ export default function TaskDetail({ task, role, busy, notice, onClose, onAction
     return () => { active = false }
   }, [demoMode, fetchDetail])
   const finishTask = async () => {
-    if (!detail?.avances.length) {
+    if (!detail?.avances.length && checklistProgress.ready < checklistProgress.total) {
       setActiveTab('avances')
       return
     }
@@ -82,9 +95,12 @@ export default function TaskDetail({ task, role, busy, notice, onClose, onAction
     if (demoMode) { onDemoFinish(task.id, observations); setConfirmFinish(false); onClose() }
     else if (await onAction(() => request('put', `/api/tareas/estado/${task.id}`, { estado: 'Completada', observaciones: observations }), 'Tarea enviada a revisión.')) { setConfirmFinish(false); onClose() }
   }
-  const changePause = async reason => {
-    if (demoMode) { setPauseReason(reason); return }
-    if (await onAction(() => request('put', `/api/tareas/${task.id}/pausa`, { motivo_pausa: reason || null }), reason ? 'OT pausada por falta de repuesto.' : 'Trabajo reanudado.')) setPauseReason(reason)
+  const changePause = async (reason, detail = '', urgent = false) => {
+    if (demoMode) { setPauseReason(reason); setPauseModalOpen(false); return }
+    if (await onAction(() => request('put', `/api/tareas/${task.id}/pausa`, { motivo_pausa: reason || null, detalle_repuesto: detail, urgente: urgent }), reason ? 'OT pausada por falta de repuesto.' : 'Trabajo reanudado.')) {
+      setPauseReason(reason)
+      setPauseModalOpen(false)
+    }
   }
   const saveAdvance = async event => {
     event.preventDefault()
@@ -119,6 +135,171 @@ export default function TaskDetail({ task, role, busy, notice, onClose, onAction
 
   return <>
   <Modal title={`Detalle: OT ${task.id} · ${task.tipo_tarea}`} className={mechanic ? 'mechanic-task-detail-dialog' : manages ? 'manager-task-detail-dialog' : ''} onClose={onClose}>
+    {mechanicWorkflow ? <div className="mechanic-execution-modal flex flex-col max-h-[88vh] w-full max-w-2xl bg-[#18181B] border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl">
+      <header className="mechanic-exec-header shrink-0 p-5 border-b border-zinc-800">
+        <div className="mechanic-exec-title-row">
+          <div className="mechanic-exec-identity"><strong>OT-{String(task.id).padStart(4, '0')}</strong><span>{task.tipo_tarea}</span></div>
+          <button type="button" className="mechanic-exec-close" onClick={onClose} aria-label="Cerrar detalle">✕</button>
+        </div>
+        <div className="mechanic-exec-subtitle"><strong>{task.patente_camion}{task.numero ? ` • Unidad ${task.numero}` : ''}</strong></div>
+        <div className="mechanic-exec-failure"><strong>Descripción:</strong> {task.descripcion || 'Sin comentario adicional registrado.'}</div>
+        <div className="mechanic-exec-meta-row">
+          <div><span>Entrega {date(task.fecha_limite)}</span><span>Creada {task.ot_created_at ? dateTime(task.ot_created_at) : date(task.fecha_creacion)}</span></div>
+          <button type="button" className="mechanic-exec-pause" onClick={() => setPauseModalOpen(true)} title="Pausar por falta de componentes o insumos">⏸ Pausar por insumos</button>
+        </div>
+      </header>
+      <div className="mechanic-exec-body flex-1 overflow-y-auto p-5 space-y-4">
+        {notice && <div role={notice.error ? 'alert' : 'status'} className={`notice mechanic-exec-notice notice-${notice.error ? 'error' : 'success'}`}>{notice.message}</div>}
+        {busy && <p role="status" className="detail-meta">Procesando…</p>}
+        {error && <div role="alert" className="notice notice-error"><span>{error}</span><Button variant="secondary" onClick={refresh}>Reintentar</Button></div>}
+        {!detail ? <p role="status" className="loading-state">Cargando detalle…</p> : <>
+          <nav className="mechanic-exec-tabs" aria-label="Secciones de la orden">
+            <button type="button" className={activeTab === 'avances' ? 'is-active' : ''} onClick={() => setActiveTab('avances')}>Avances <span>({detail.avances.length})</span></button>
+            <button type="button" className={activeTab === 'gastos' ? 'is-active' : ''} onClick={() => setActiveTab('gastos')}>Repuestos <span>({mechanicExpenses.length})</span></button>
+            <button type="button" className={activeTab === 'checklist' ? 'is-active' : ''} onClick={() => setActiveTab('checklist')}>Checklist <span>({checklistProgress.ready}/{checklistProgress.total})</span></button>
+          </nav>
+          {activeTab === 'avances' && <div className="mechanic-exec-tab">
+            <form id="mechanic-advance-form" className="mechanic-exec-advance-form" onSubmit={saveAdvance}>
+              <h3>Nuevo Avance</h3>
+              <div className="mechanic-exec-stages" role="group" aria-label="Tipo de avance">
+                {['Diagnóstico', 'Desarme', 'Reparación', 'Prueba'].map(action => <button key={action} type="button" disabled={Boolean(pendingAdvanceId)} className={advanceAction === action ? 'is-selected' : ''} aria-pressed={advanceAction === action} onClick={() => setAdvanceAction(action)}>{action}</button>)}
+              </div>
+              <Field label="Nota del avance" as="textarea" rows={2} maxLength={1000} value={advanceNote} placeholder="Describe el avance realizado..." onChange={event => setAdvanceNote(event.target.value)} disabled={Boolean(pendingAdvanceId)} />
+              {pendingAdvanceId && <p className="detail-meta" role="status">El avance quedó guardado. Adjunta la foto si corresponde.</p>}
+              <div className="mechanic-exec-advance-actions">
+                <label className="mechanic-exec-photo"><span>📷 Foto</span><input type="file" accept="image/*" capture="environment" onChange={event => setAdvanceFile(event.target.files[0] || null)} /></label>
+                {advanceFile && <small className="mechanic-exec-photo-name">{advanceFile.name}</small>}
+                <Button type="submit" className="mechanic-exec-save" disabled={busy || (!advanceNote.trim() && !advanceFile)}>+ Guardar Avance</Button>
+              </div>
+            </form>
+            <section className="mechanic-exec-timeline">
+              <h3>Avances registrados</h3>
+              {detail.avances.length ? <ol>{detail.avances.map(advance => <li key={advance.id}>
+                <time>{advance.created_at ? dateTime(advance.created_at) : 'Ahora'}</time>
+                <div><strong>{advance.accion}</strong><p>{advance.nota}</p>{advance.fotos?.length > 0 && <div className="mechanic-exec-timeline-photos">{advance.fotos.map(photo => photo.demoFileName ? <span key={photo.id}>{photo.demoFileName}</span> : <a key={photo.id} href={serverUrl + photo.ruta_archivo} target="_blank" rel="noreferrer"><img loading="lazy" src={serverUrl + photo.ruta_archivo} alt={`Foto ${advance.accion}`} /></a>)}</div>}</div>
+              </li>)}</ol> : <p className="mechanic-exec-empty">Aún no hay avances registrados.</p>}
+            </section>
+          </div>}
+          {activeTab === 'gastos' && <div className="mechanic-exec-tab">
+            <section className="mechanic-inventory-search">
+              <h3>Buscar repuesto en bodega</h3>
+              <label className="mechanic-inventory-input"><span aria-hidden="true">🔍</span><input type="search" value={inventoryQuery} onChange={event => setInventoryQuery(event.target.value)} placeholder="Buscar repuesto por nombre o código (ej. pastillas, filtro, neumático)" /></label>
+              {inventoryQuery && <div className="mechanic-inventory-results">{inventory.filter(item => `${item.codigo_qr || ''} ${item.nombre || ''} ${item.categoria || ''}`.toLocaleLowerCase('es').includes(inventoryQuery.toLocaleLowerCase('es'))).slice(0, 8).map(item => {
+                const stock = Number(item.stock_actual)
+                return <article key={item.id}><div><strong>{item.nombre}</strong><small>{item.codigo_qr || `SKU-${item.id}`} · {item.ubicacion || 'Sin ubicación'}</small></div><div><span className={stock > 0 ? 'ot-stock-ok' : 'ot-stock-zero'}>{stock > 0 ? `En stock: ${stock} un.` : 'Sin stock (0)'}</span><Button type="button" variant={stock > 0 ? 'primary' : 'warning'} disabled={busy} onClick={async () => {
+                  if (stock > 0) {
+                    if (demoMode) setDetail(current => ({ ...current, repuestos: [...(current.repuestos || []), { id: Date.now(), id_repuesto: item.id, nombre: item.nombre, descripcion: item.nombre, cantidad: 1, estado: 'pendiente' }] }))
+                    else if (await onAction(() => request('post', `/api/tareas/${task.id}/repuestos`, { id_repuesto: item.id, cantidad: 1 }), 'Repuesto vinculado a la OT.')) await refresh()
+                  } else {
+                    if (demoMode) setDetail(current => ({ ...current, repuestos: [...(current.repuestos || []), { id: Date.now(), id_repuesto: item.id, nombre: item.nombre, descripcion: item.nombre, cantidad: 1, estado: 'faltante' }] }))
+                    else if (await onAction(() => request('post', `/api/tareas/${task.id}/repuestos`, { id_repuesto: item.id, cantidad: 1 }), 'OT pausada por falta de repuesto.')) await refresh()
+                  }
+                }}>{stock > 0 ? '+ Agregar' : '⏸ Solicitar y Pausar OT'}</Button></div></article>
+              })}</div>}
+            </section>
+            <form id="mechanic-expense-form" className="mechanic-exec-expense-form" onSubmit={async event => {
+              event.preventDefault()
+              if (!expense.concepto.trim()) return
+              const concepto = `${expense.cantidad || '1'}x ${expense.concepto.trim()} (${expense.origen})`
+              if (demoMode) {
+                setDetail(current => ({ ...current, expenses: [...current.expenses, { id: Date.now(), concepto, monto: expense.monto || null, fecha: today(), tipo: 'mecanico' }] }))
+              } else if (await onAction(() => request('post', '/api/gastos/agregar', { id_tarea: task.id, concepto }), 'Repuesto agregado.')) await refresh()
+              setExpense({ concepto: '', cantidad: '1', origen: 'Bodega', monto: '' })
+            }}>
+              <h3>Agregar repuesto o insumo</h3>
+              <div className="mechanic-exec-expense-fields">
+                <Field label="Nombre del componente" value={expense.concepto} maxLength={200} placeholder="Ej.: Filtro de aceite" onChange={event => setExpense(current => ({ ...current, concepto: event.target.value }))} required />
+                <Field label="Cantidad" type="number" min="1" max="999" value={expense.cantidad} onChange={event => setExpense(current => ({ ...current, cantidad: event.target.value }))} required />
+                <Field label="Origen"><select value={expense.origen} onChange={event => setExpense(current => ({ ...current, origen: event.target.value }))}><option>Bodega</option><option>Compra externa</option></select></Field>
+              </div>
+              <Button type="submit" className="mechanic-exec-save" disabled={busy || !expense.concepto.trim()}>+ Agregar Repuesto</Button>
+            </form>
+            <section className="mechanic-exec-parts">
+              <h3>Repuestos utilizados</h3>
+              {(detail.repuestos?.length || mechanicExpenses.length) ? <ul>{(detail.repuestos || []).map(item => <li key={item.id}><div><b>{item.codigo || item.codigo_referencia || `SKU-${item.id_repuesto || item.id}`}</b><span>{item.nombre || item.descripcion} × {item.cantidad}</span><small>{item.estado === 'retirado' ? 'Utilizado' : item.estado === 'faltante' ? 'Faltante - Pedido a compras' : 'Reservado en bodega'}</small></div>{item.estado !== 'retirado' && <button type="button" aria-label={`Quitar ${item.nombre || item.descripcion}`} onClick={async () => { if (demoMode) setDetail(current => ({ ...current, repuestos: current.repuestos.filter(part => part.id !== item.id) })); else if (await onAction(() => request('delete', `/api/tarea-repuestos/${item.id}`), 'Repuesto quitado de la OT.')) await refresh() }}>✕</button>}</li>)}{!detail.repuestos?.length && mechanicExpenses.map(item => <li key={item.id}><span>{item.concepto}</span></li>)}</ul> : <p className="mechanic-exec-empty">Ningún repuesto registrado.</p>}
+            </section>
+          </div>}
+          {activeTab === 'checklist' && <div className="mechanic-exec-tab mechanic-exec-checklist">
+            <TaskChecklist task={task} editable onAction={onAction} onChange={onChecklistChange} onProgress={onChecklistProgress} showProgress inline />
+          </div>}
+        </>}
+      </div>
+      <footer className="mechanic-exec-footer shrink-0 p-4 border-t border-zinc-800 bg-[#141417]">
+        <Button className="mechanic-exec-finish" disabled={busy || (!detail?.avances.length && checklistProgress.ready < checklistProgress.total)} onClick={finishTask}>✓ Finalizar y Enviar a Revisión</Button>
+      </footer>
+    </div> : reviewModal ? <div className="ot-review-modal flex flex-col max-h-[90vh] w-full max-w-2xl bg-[#18181B] border border-zinc-800 rounded-2xl overflow-hidden">
+      <header className="ot-review-header shrink-0 p-5 border-b border-zinc-800">
+        <div className="ot-review-title-row">
+          <div className="ot-review-identity"><strong>OT-{String(task.id).padStart(4, '0')}</strong><span>{task.patente_camion}{task.numero ? ` • Unidad ${task.numero}` : ''}</span></div>
+          <div className="ot-review-title-actions"><Status value={task.estado} /><button type="button" className="ot-review-close" onClick={onClose} aria-label="Cerrar detalle">✕</button></div>
+        </div>
+        <div className="ot-review-meta">
+          <span>Entrega: {date(task.fecha_limite)}</span>
+          <span>Prioridad: {task.prioridad || 'Media'}</span>
+          <span>Creada: {task.ot_created_at ? dateTime(task.ot_created_at) : date(task.fecha_creacion)}</span>
+          <span><strong>Falla:</strong> {task.descripcion || task.tipo_tarea}</span>
+        </div>
+      </header>
+      <div className="ot-review-body flex-1 overflow-y-auto p-5 space-y-4">
+        {task.nota_rechazo && task.estado !== 'Aprobada' && <div className="rejection-notice" role="note"><strong>Observación encargada</strong><p>{task.nota_rechazo}</p></div>}
+        {task.estado === 'Pendiente'
+          ? <>
+              <section className="ot-review-block"><h3>Estado inicial</h3><p className="ot-review-pending">⏳ Checklist preventivo pendiente (0/22 ítems)</p></section>
+              <section className="ot-review-block"><h3>Repuestos sugeridos / solicitados</h3><p className="ot-review-subtle">{detail?.repuestos?.length ? detail.repuestos.map(item => `${item.cantidad}x ${item.nombre || item.descripcion}`).join(' · ') : 'Ninguno asignado aún'}</p></section>
+            </>
+          : <>
+              <section className="ot-review-block">
+                <h3>Trabajo realizado e inspección</h3>
+                <p>{task.observaciones?.trim() || detail?.avances?.find?.(advance => advance.nota)?.nota || 'Sin observaciones técnicas adicionales'}</p>
+                {checklistProgress.ready === checklistProgress.total
+                  ? <p className="ot-review-check">✓ Checklist completado ({checklistProgress.total}/{checklistProgress.total} ítems OK)</p>
+                  : <p className="ot-review-progress">Checklist: {checklistProgress.ready}/{checklistProgress.total} ítems revisados</p>}
+              </section>
+              <section className="ot-review-block">
+                <h3>Evidencia fotográfica</h3>
+                {repairEvidence.length ? <div className="ot-review-photo-grid grid-cols-3 gap-2">{repairEvidence.map(item => item.demoFileName
+                  ? <span key={item.id} className="ot-review-photo">{item.demoFileName}</span>
+                  : <a key={item.id} href={serverUrl + item.ruta_archivo} target="_blank" rel="noreferrer"><img loading="lazy" decoding="async" src={serverUrl + item.ruta_archivo} alt={`Evidencia de reparación: ${task.tipo_tarea}`} /></a>)}</div>
+                  : <p className="ot-review-subtle">📷 Evidencia fotográfica: El mecánico no adjuntó fotos.</p>}
+              </section>
+              <section className="ot-review-block">
+                <h3>Repuestos e insumos utilizados</h3>
+                {mechanicExpenses.length
+                  ? <ul className="ot-review-parts">{mechanicExpenses.map(item => <li key={item.id}>{item.concepto}</li>)}</ul>
+                  : <p className="ot-review-subtle">🔧 Repuestos utilizados: Ninguno registrado.</p>}
+              </section>
+            </>}
+        {task.estado === 'Aprobada' && <p className="ot-review-approved">Validado por Encargado · {task.fecha_completada ? date(task.fecha_completada) : 'Fecha no disponible'}</p>}
+      </div>
+      <footer className="ot-review-footer shrink-0 p-4 border-t border-zinc-800 bg-[#141417]">
+        {manages && task.estado === 'Completada'
+          ? !rejectionNote
+            ? <div className="ot-review-review-actions">
+                <Button variant="danger" onClick={() => setRejectionNote('__SHOW_REJECTION__')}>↩ Devolver a Mecánico</Button>
+                <Button variant="success" onClick={async () => {
+                  if (await onAction(() => request('post', `/api/tareas/revisar/${task.id}`, { decision: 'aprobar' }), 'OT aprobada y cerrada.')) onClose()
+                }}>✓ Aprobar y Cerrar OT</Button>
+              </div>
+            : <form className="ot-review-rejection" onSubmit={async event => {
+                event.preventDefault()
+                const note = rejectionNote === '__SHOW_REJECTION__' ? '' : rejectionNote
+                if (await onAction(() => request('post', `/api/tareas/revisar/${task.id}`, { decision: 'rechazar', nota: note }), 'OT devuelta al mecánico.')) onClose()
+              }}>
+                <Field label="Qué le falta al mecánico" as="textarea" rows={2} maxLength={2000} value={rejectionNote === '__SHOW_REJECTION__' ? '' : rejectionNote} placeholder="Ej.: Falta foto del montaje final" onChange={event => setRejectionNote(event.target.value)} required />
+                <div className="ot-review-review-actions"><Button variant="secondary" type="button" onClick={() => setRejectionNote('')}>Cancelar</Button><Button type="submit" variant="danger" disabled={busy || !(rejectionNote === '__SHOW_REJECTION__' ? '' : rejectionNote).trim()}>Devolver a Mecánico</Button></div>
+              </form>
+          : <>
+              {mechanic && task.estado === 'Pendiente' && <p className="ot-review-state">Checklist pendiente · 0/22 ítems</p>}
+              {mechanic && task.estado === 'Pendiente' && <Button className="ot-review-close-full" variant="success" disabled={busy} onClick={async () => {
+                if (demoMode) { onStartExecution?.(task, true); return }
+                if (await onAction(() => request('put', `/api/tareas/estado/${task.id}`, { estado: 'En_Trabajo' }), 'Trabajo iniciado.')) onStartExecution?.(task, true)
+              }}>▶ Iniciar Trabajo</Button>}
+              {mechanic && task.estado === 'Completada' && <p className="ot-review-state">Esperando validación del encargado</p>}
+              {task.estado === 'Aprobada' && <p className="ot-review-state">Aprobada el {task.fecha_completada ? date(task.fecha_completada) : 'Fecha no disponible'}</p>}
+              {!(mechanic && task.estado === 'Pendiente') && <Button className="ot-review-close-full" variant="secondary" onClick={onClose}>Cerrar</Button>}
+            </>}
+      </footer>
+    </div> : 
     <div className="modal-content">
     {mechanic ? <header className="mechanic-detail-header">
         <div className="mechanic-detail-header-first">
@@ -135,30 +316,26 @@ export default function TaskDetail({ task, role, busy, notice, onClose, onAction
             <span>Entrega: {date(task.fecha_limite)}</span>
             {task.prioridad && <span className={`mechanic-detail-priority priority-${String(task.prioridad).toLowerCase()}`}>Prioridad: {task.prioridad}</span>}
           </div>
-        {mechanicWorkflow && <label className={`mechanic-state-picker mechanic-state-${pauseReason || 'en_trabajo'}`}>
-          <span className="sr-only">Estado de la OT</span>
-          <select value={pauseReason || 'en_trabajo'} onChange={event => {
-            const next = event.target.value === 'en_trabajo' ? '' : event.target.value
-            changePause(next)
-          }}>
-            <option value="en_trabajo">En Trabajo</option>
-            <option value="repuesto">Pausada: Falta repuesto</option>
-            <option value="otro">Pausada: Otro</option>
-          </select>
-        </label>}
+        {mechanicWorkflow && <button type="button" className={`mechanic-pause-button mechanic-state-${pauseReason || 'en_trabajo'}`} onClick={() => setPauseModalOpen(true)}>⏸ Pausar por falta de repuesto</button>}
         {!mechanicWorkflow && <Status value={task.estado} />}
         </div>
       </header> : <>
         <div className="section-heading"><h2>{task.tipo_tarea}</h2><Button variant="secondary" onClick={onClose} aria-label="Cerrar detalle">×</Button></div>
         <p className="detail-meta">{task.patente_camion}{task.numero ? ` · Unidad ${task.numero}` : ''} · OT-{String(task.id).padStart(4, '0')} · Límite: {date(task.fecha_limite)}</p>
         {task.fecha_inicio && <p className="detail-meta">Inicio: {dateTime(task.fecha_inicio)}</p>}
+        {task.ot_created_at && <p className="detail-meta">Creada: {dateTime(task.ot_created_at)}</p>}
         {task.mecanicos && <p className="detail-meta">Mecánico(s): {task.mecanicos}</p>}
         {task.prioridad && <p className="detail-meta">Prioridad: {task.prioridad}</p>}
         <Status value={task.estado} />
       </>}
       {!mechanic && task.descripcion && <p className="detail-description">{task.descripcion}</p>}
+      {task.estado === 'Esperando_Repuesto' && <div className="waiting-parts-detail" role="status"><strong>OT detenida por falta de repuesto</strong><p>{task.motivo_pausa_detalle || 'Componente no informado'}{task.pausa_urgente ? ' · URGENTE' : ''}</p></div>}
       {task.nota_rechazo && task.estado !== 'Aprobada' && <div className="rejection-notice" role="note"><strong>Corrección solicitada por el encargado</strong><p>{task.nota_rechazo}</p><small>{task.fecha_rechazo ? `${dateTime(task.fecha_rechazo)} · ` : ''}Rechazo n.º {task.veces_rechazada || 1}</small></div>}
       {!mechanicWorkflow && task.observaciones && <p className="detail-meta"><strong>Observaciones registradas:</strong> {task.observaciones}</p>}
+      {task.estado === 'Aprobada' && detail?.eventos?.length > 0 && <section className="detail-section ot-approved-summary">
+        <h3>Resumen y validación</h3>
+        <ol className="ot-event-timeline">{detail.eventos.map(evento => <li key={evento.id || `${evento.tipo}-${evento.created_at}`}><strong>{evento.detalle}</strong><time>{dateTime(evento.created_at)}</time></li>)}</ol>
+      </section>}
       {!mechanicWorkflow && manages && !demoMode && <section className="detail-section mechanic-checklist-review-section">
         <h3>Checklist de cierre del mecánico</h3>
         <TaskChecklist task={task} editable={false} onAction={onAction} office showAllItems />
@@ -345,20 +522,21 @@ export default function TaskDetail({ task, role, busy, notice, onClose, onAction
         </section>}
       </fieldset>}
       </>}
-    </div>
-    {mechanicWorkflow && detail && <div className="mechanic-workspace-footer">
-      {activeTab === 'avances' && <Button type="submit" form="mechanic-advance-form" className="mechanic-workspace-primary" disabled={busy || (!advanceNote.trim() && !advanceFile)}>Guardar Avance</Button>}
-      {activeTab === 'gastos' && <Button type="submit" form="mechanic-expense-form" className="mechanic-workspace-primary" disabled={busy || !expense.concepto.trim() || !expense.monto || !expenseFile}>+ Agregar Repuesto / Gasto</Button>}
-      {activeTab === 'checklist' && <>
-        <Button className="mechanic-workspace-finish" disabled={busy || checklistProgress.ready < checklistProgress.total || !checklistProgress.saved || !detail.avances.length} onClick={finishTask}>✓ Finalizar Trabajo</Button>
-        {checklistProgress.ready < checklistProgress.total
-          ? <span className="mechanic-footer-hint">Falta {checklistProgress.total - checklistProgress.ready} punto{checklistProgress.total - checklistProgress.ready === 1 ? '' : 's'} por completar</span>
-          : !checklistProgress.saved
-            ? <span className="mechanic-footer-hint">Guarda el checklist para finalizar.</span>
-            : !detail.avances.length && <span className="mechanic-footer-hint">Registra al menos un avance para finalizar.</span>}
-      </>}
     </div>}
   </Modal>
+  {pauseModalOpen && <Modal title="Pausar OT por falta de repuesto" className="mechanic-pause-dialog" onClose={() => setPauseModalOpen(false)}>
+    <form className="modal-content mechanic-pause-form" onSubmit={event => { event.preventDefault(); if (missingPart.trim()) changePause('repuesto', missingPart.trim(), missingUrgent) }}>
+      <h2>Pausar por falta de componentes o insumos</h2>
+      <p className="mechanic-pause-task-context"><strong>{task.tipo_tarea}</strong><span>{task.patente_camion}{task.numero ? ` • Unidad ${task.numero}` : ''}</span></p>
+      <p className="detail-meta">La OT quedará detenida por falta de componentes o insumos y el encargado recibirá una alerta prioritaria.</p>
+      <Field label="Componente, repuesto o insumo faltante" as="textarea" rows={3} maxLength={1000} value={missingPart} placeholder="Ej.: Juego de pastillas eje delantero" onChange={event => setMissingPart(event.target.value)} required />
+      <label className="mechanic-pause-urgent"><input type="checkbox" checked={missingUrgent} onChange={event => setMissingUrgent(event.target.checked)} /><span>Marcar como urgente</span></label>
+      <div className="actions">
+        <Button variant="secondary" type="button" onClick={() => setPauseModalOpen(false)}>Cancelar</Button>
+        <Button variant="warning" type="submit" disabled={busy || !missingPart.trim()}>Pausar por falta de insumos</Button>
+      </div>
+    </form>
+  </Modal>}
   {confirmFinish && <Modal title={`Confirmar cierre OT-${String(task.id).padStart(4, '0')}`} className="mechanic-finish-confirm-dialog" onClose={() => setConfirmFinish(false)}>
     <div className="modal-content">
       <h2>¿Finalizar trabajo?</h2>

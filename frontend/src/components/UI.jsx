@@ -27,7 +27,7 @@ export function Table({ label, headings, children }) {
   return <div className="table-scroll" role="region" aria-label={label} tabIndex={0}><table className={headings.length >= 4 ? 'wide-table' : undefined}><caption className="sr-only">{label}</caption><thead><tr>{headings.map(h => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>
 }
 export function Status({ value }) {
-  const labels = { Completada: 'Pendiente de aprobación' }
+  const labels = { Completada: 'Pendiente de aprobación', Esperando_Repuesto: 'Esperando Repuesto' }
   return <span className={`status status-${value}`}>{labels[value] || value.replaceAll('_', ' ')}</span>
 }
 export function Section({ id, title, action, children, className = '' }) {

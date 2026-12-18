@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { request } from './api'
-import { money, date, kinds, roles } from './format'
+import { money, date, dateTime, roles } from './format'
 import Modal from './components/Modal'
 import RecordForm from './components/RecordForm'
 import TaskDetail from './components/TaskDetail'
@@ -18,6 +18,8 @@ function NavigationIcon({ name }) {
   const paths = {
     home: <><path d="m3 10 9-7 9 7" /><path d="M5 9v12h14V9M9 21v-7h6v7" /></>,
     tasks: <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4.5h6M8 11h8M8 15h8" /></>,
+    wrench: <><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4l-5 5a2.1 2.1 0 0 0 3 3l5-5a5 5 0 0 0 6.4-6.4l-3 3-3-3 3-3Z" /></>,
+    history: <><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></>,
     fleet: <><path d="M3 7h12v11H3zM15 11h4l3 3v4h-7" /><circle cx="7.5" cy="19" r="2" /><circle cx="18.5" cy="19" r="2" /></>,
     mechanics: <><circle cx="9" cy="8" r="3" /><path d="M3 20v-1a6 6 0 0 1 12 0v1M17 8l2 2 3-3M17 14h4v6h-4z" /></>,
     stock: <><path d="m12 3 9 4.5v9L12 21l-9-4.5v-9L12 3Z" /><path d="m3.5 7.7 8.5 4.5 8.5-4.5M12 12.2V21M8 5l9 4.8" /></>,
@@ -46,71 +48,76 @@ function signalNewMechanicOrder() {
 }
 
 function sortMechanicOrders(tasks) {
+  const priorityRank = task => ({ urgente: 0, alta: 0, media: 1, baja: 2 }[String(task.prioridad || 'media').toLocaleLowerCase('es')] ?? 1)
   const bucket = task => task.estado === 'En_Trabajo' ? 0
-    : task.estado === 'Pendiente' && task.vistaPorMecanico === false ? 1
-      : task.estado === 'Pendiente' ? 2
-        : task.estado === 'Completada' ? 3
-          : task.estado === 'Aprobada' ? 4 : 5
+    : task.estado === 'Esperando_Repuesto' ? 1
+      : task.estado === 'Pendiente' && task.vistaPorMecanico === false ? 2
+        : task.estado === 'Pendiente' ? 3
+          : task.estado === 'Completada' ? 4
+            : task.estado === 'Aprobada' ? 5 : 6
   const createdAt = task => String(task.fecha_creacion || '')
   return tasks.slice().sort((left, right) => {
+    const priorityOrder = priorityRank(left) - priorityRank(right)
+    if (priorityOrder) return priorityOrder
     const rank = bucket(left) - bucket(right)
     if (rank) return rank
     const dateOrder = createdAt(left).localeCompare(createdAt(right))
     if (bucket(left) === 1) return -dateOrder || right.id - left.id
     if (bucket(left) === 2) {
-      const priority = task => ({ urgente: 0, alta: 1 }[String(task.prioridad || '').toLocaleLowerCase('es')] ?? 2)
-      return priority(left) - priority(right) || dateOrder || left.id - right.id
+      return dateOrder || left.id - right.id
     }
     return bucket(left) < 3 ? dateOrder || left.id - right.id : -dateOrder || right.id - left.id
   })
 }
 
 function elapsedSince(value) {
-  if (!value) return 'Sin avances aún'
-  const raw = String(value)
-  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw) ? `${raw.replace(' ', 'T')}Z` : raw
-  const timestamp = new Date(normalized).getTime()
-  if (!Number.isFinite(timestamp)) return 'Sin avances aún'
-  const minutes = Math.max(1, Math.floor((Date.now() - timestamp) / 60000))
-  if (minutes < 60) return `Último avance: hace ${minutes} min`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `Último avance: hace ${hours} h`
-  return `Último avance: hace ${Math.floor(hours / 24)} d`
+  if (!value) return ''
+  const timestamp = new Date(value).getTime()
+  if (!Number.isFinite(timestamp)) return ''
+  const days = Math.max(0, Math.floor((Date.now() - timestamp) / 86400000))
+  if (days === 0) return 'Hoy'
+  return `Hace ${days} día${days === 1 ? '' : 's'}`
+}
+
+function sentenceCase(value) {
+  const text = String(value || '').trim().toLocaleLowerCase('es')
+  return text ? text[0].toLocaleUpperCase('es') + text.slice(1) : 'Trabajo de mantenimiento'
 }
 
 function MechanicOrderCard({ task, busy, onOpen, onStart, onManage, readOnly = false, openable = true }) {
   const isOverdue = Boolean(task.vencida)
   const inProgress = task.estado === 'En_Trabajo'
-  const isPaused = Boolean(task.motivo_pausa)
+  const isWaiting = task.estado === 'Esperando_Repuesto'
+  const isPaused = Boolean(task.motivo_pausa) || isWaiting
   const isNew = task.vistaPorMecanico === false
-  const stateLabel = isOverdue ? 'Atrasada' : isPaused ? 'Pausada' : task.estado === 'Completada' ? 'Pendiente de aprobación' : task.estado.replaceAll('_', ' ')
-  const badgeState = isOverdue ? 'overdue' : isPaused ? 'paused' : task.estado
-  const maintenanceType = kinds[task.tipo_mantencion] || kinds.correctiva
-  const vehicle = [task.modelo ? `Tracto ${task.modelo}` : '', task.numero ? `Unidad ${task.numero}` : ''].filter(Boolean).join(' · ')
+  const stateLabel = isNew ? 'NUEVA' : isWaiting ? 'Esperando repuesto' : task.estado === 'Completada' ? 'En revisión' : task.estado === 'Aprobada' ? 'Aprobada' : task.estado === 'En_Trabajo' ? 'En Trabajo' : 'Pendiente'
+  const badgeState = isOverdue ? 'overdue' : isWaiting ? 'Esperando_Repuesto' : isPaused ? 'paused' : task.estado
+  const unit = task.numero ? `Unidad ${task.numero}` : ''
   const priority = String(task.prioridad || '').toLocaleLowerCase('es')
-  return <article id={`mechanic-order-${task.id}`} className={`mechanic-task-card${isOverdue ? ' is-overdue' : ''}${inProgress ? ' is-in-progress' : ''}${isPaused ? ' is-paused' : ''}${isNew ? ' is-new' : ''}`}>
-    {isNew && <span className="mechanic-new-ping" aria-hidden="true" />}
-    <button type="button" className="mechanic-task-info" disabled={!openable} onClick={onOpen} aria-label={`Ver detalle de OT ${task.id}: ${task.patente_camion}`}>
+  const priorityLabel = priority === 'urgente' ? 'Urgente' : priority === 'alta' ? 'Alta' : priority === 'media' ? 'Media' : 'Baja'
+  const priorityClass = priority === 'urgente' || priority === 'alta' ? ' is-priority-high' : priority === 'media' ? ' is-priority-medium' : ' is-priority-low'
+  const taskTitle = sentenceCase(task.tipo_tarea)
+  const taskDescription = String(task.descripcion || '').trim()
+  const showDescription = taskDescription && taskDescription.toLocaleLowerCase('es') !== taskTitle.toLocaleLowerCase('es')
+  const cardMode = isWaiting ? 'waiting' : inProgress ? 'course' : 'new'
+  const createdAt = task.ot_created_at || task.fecha_creacion
+  const approved = task.estado === 'Aprobada'
+  return <article id={`mechanic-order-${task.id}`} className={`mechanic-task-card mechanic-task-card-simple mechanic-task-card-${cardMode}${isOverdue ? ' is-overdue' : ''}${inProgress ? ' is-in-progress' : ''}${isPaused ? ' is-paused' : ''}${isNew ? ' is-new' : ''}${priorityClass}${approved ? ' is-approved' : ''}`}>
+    {task.nota_rechazo && task.estado === 'En_Trabajo' && <div className="mechanic-return-banner" role="alert"><strong>Observación encargado:</strong> {task.nota_rechazo}</div>}
+    <button type="button" className="mechanic-task-info mechanic-task-info-simple" disabled={!openable} onClick={onOpen} aria-label={`Ver detalle de OT ${task.id}: ${task.patente_camion}`}>
       <span className="mechanic-task-card-heading">
-        <span className="mechanic-task-card-identity"><strong>{task.patente_camion}</strong>{Number(task.id) > 0 && <span className="mechanic-task-number">#OT-{String(task.id).padStart(4, '0')}</span>}
-          {isNew && <span className="mechanic-new-badge">NUEVA</span>}
-          {isOverdue && <span className="mechanic-overdue-badge">Atrasada</span>}
-        </span>
-        <span className={`mechanic-task-badge status-${badgeState}`}>{stateLabel}</span>
+        <span className="mechanic-task-card-identity"><span className="mechanic-task-vehicle-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7h11v10H3z" /><path d="M14 10h4l3 3v4h-7z" /><circle cx="7.5" cy="18" r="1.5" /><circle cx="18" cy="18" r="1.5" /></svg></span><strong>{task.patente_camion}</strong>{unit && <span className="mechanic-task-unit">{unit}</span>}</span>
+        <span className="mechanic-task-badges"><span className={`mechanic-task-priority-badge mechanic-task-priority-${priorityLabel.toLocaleLowerCase('es')}`}>{priorityLabel}</span><span className={`mechanic-task-badge mechanic-task-badge-simple status-${badgeState}`}>{stateLabel}</span></span>
       </span>
-      {vehicle && <span className="mechanic-task-vehicle">{vehicle}</span>}
-      <span className="mechanic-task-description">{task.descripcion || task.tipo_tarea}</span>
-      <span className="mechanic-task-details">
-        <span>Asignada {date(task.fecha_creacion)}</span>
-        <span className={`mechanic-maintenance-kind mechanic-maintenance-${task.tipo_mantencion || 'correctiva'}`}>{maintenanceType}</span>
-        <span>{elapsedSince(task.ultimo_avance)}</span>
-        {priority && <span className={`mechanic-task-priority${['alta', 'urgente'].includes(priority) ? ' is-urgent' : ''}`}>Prioridad {priority}</span>}
-      </span>
+      <span className="mechanic-task-title-row"><strong>{taskTitle}</strong></span>
+      {showDescription && <span className="mechanic-task-description mechanic-task-description-simple">{taskDescription}</span>}
+      {createdAt && <span className="mechanic-task-created"><span>{`Creada ${dateTime(createdAt)}`}</span><span>{elapsedSince(createdAt)}</span></span>}
     </button>
-    {!readOnly && task.estado === 'Pendiente' && <Button className={`mechanic-task-action ${isOverdue ? 'mechanic-overdue-action' : isNew ? 'mechanic-new-action' : 'mechanic-start-action'}`} disabled={busy} onClick={onStart}>{isOverdue ? 'Atender Atraso →' : isNew ? 'Revisar e Iniciar →' : 'Iniciar Trabajo →'}</Button>}
-    {!readOnly && inProgress && <Button className={`mechanic-task-action ${isOverdue ? 'mechanic-overdue-action' : 'mechanic-progress-action'}`} disabled={busy} onClick={onManage}>{isOverdue ? 'Atender Atraso →' : isPaused ? 'Gestionar OT Pausada →' : 'Registrar Avance →'}</Button>}
-    {!readOnly && task.estado === 'Completada' && <p className="mechanic-task-readonly" role="status">En revisión por el encargado</p>}
-    {!readOnly && task.estado === 'Aprobada' && <p className="mechanic-task-readonly" role="status">Trabajo aprobado</p>}
+    {!readOnly && task.estado === 'Pendiente' && <Button className={`mechanic-task-action mechanic-task-action-simple ${isNew ? 'mechanic-new-action' : 'mechanic-start-action'}`} disabled={busy} onClick={onStart}>▶ Iniciar Trabajo</Button>}
+    {!readOnly && inProgress && <Button className="mechanic-task-action mechanic-task-action-simple mechanic-progress-action" disabled={busy} onClick={onManage}>Registrar Avance →</Button>}
+    {!readOnly && isWaiting && <p className="mechanic-task-readonly mechanic-task-waiting mechanic-task-waiting-simple" role="status">⏸ Esperando: {task.motivo_pausa_detalle || 'Falta de repuesto'}</p>}
+    {task.estado === 'Completada' && <p className="mechanic-task-readonly mechanic-task-history-status" role="status"><span className="mechanic-task-history-icon" aria-hidden="true">◷</span> En revisión por encargado</p>}
+    {task.estado === 'Aprobada' && <p className="mechanic-task-readonly mechanic-task-history-status is-approved" role="status"><span className="mechanic-task-history-icon" aria-hidden="true">✓</span> Aprobada</p>}
   </article>
 }
 
@@ -148,7 +155,7 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
   const [truckProfile, setTruckProfile] = useState(null)
   const [deletion, setDeletion] = useState(null)
   const [search, setSearch] = useState('')
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState(null)
   const [range, setRange] = useState({ start: '', end: '' })
   const [selectedMechanic, setSelectedMechanic] = useState('')
   const [mechanicHistory, setMechanicHistory] = useState(null)
@@ -273,7 +280,7 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
     setNotice(null)
     try {
       const result = await operation()
-      setNotice({ message: typeof message === 'function' ? message(result) : message, error: false })
+      if (message) setNotice({ message: typeof message === 'function' ? message(result) : message, error: false })
       try { await load() } catch { setLoadError('La operación se guardó, pero no pudimos actualizar el panel. Vuelve a cargar los datos.') }
       return true
     } catch (error) {
@@ -285,7 +292,7 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
     if (mechanicDemoMode) {
       setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? { ...item, estado: 'En_Trabajo', fecha_inicio: new Date().toISOString(), vistaPorMecanico: true } : item) }))
       setNotice({ message: 'Trabajo iniciado. (Vista de demostración)', error: false })
-      return
+      return Promise.resolve(true)
     }
     return action(() => request('put', `/api/tareas/estado/${task.id}`, { estado: 'En_Trabajo' }), 'Trabajo iniciado. La hora quedó registrada.')
   }
@@ -366,6 +373,11 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
         { id: 'inicio', label: 'Inicio', icon: 'home' },
         { id: 'usuarios', label: 'Gestión de usuarios', icon: 'mechanics' },
       ]
+    : mechanic
+    ? [
+        { id: 'inicio', label: 'Órdenes', icon: 'wrench' },
+        { id: 'tareas', label: 'Historial', icon: 'history' },
+      ]
     : [
         { id: 'inicio', label: 'Inicio', icon: 'home' },
         { id: 'tareas', label: 'Tareas', icon: 'tasks' },
@@ -394,7 +406,7 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
   }
   const navigate = (id, intent = {}) => {
     if (mechanic) {
-      setStatus(id === 'tareas' ? 'done' : '')
+      setStatus(id === 'tareas' ? 'done' : null)
       setSearch('')
     }
     if (manager) {
@@ -415,30 +427,43 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
     setMoreOpen(false)
   }
   const revealNewOrder = (filterUnseen = false) => {
-    const unseenTask = sortMechanicOrders(data?.tasks || []).find(item => item.vistaPorMecanico === false)
+    const unseenTask = sortMechanicOrders(data?.tasks || []).find(item => item.vistaPorMecanico === false && item.estado === 'Pendiente')
     const task = filterUnseen ? unseenTask : newOrderAlert || unseenTask
     if (!task) return
     const taskId = task.id
     setNewOrderAlert(null)
-    setStatus(filterUnseen ? 'unseen' : '')
+    setStatus('unseen')
     setSearch('')
     setActiveSection('inicio')
+    setDetail(task)
     window.setTimeout(() => document.getElementById(`mechanic-order-${taskId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
   }
+  const mechanicNewOrdersCount = data?.tasks.filter(task => task.estado === 'Pendiente').length || 0
+  const mechanicCourseOrdersCount = data?.tasks.filter(task => ['En_Trabajo', 'Esperando_Repuesto'].includes(task.estado)).length || 0
+  const selectedStatus = status ?? (mechanic && homeView && data && mechanicNewOrdersCount === 0 && mechanicCourseOrdersCount > 0 ? 'course' : 'unseen')
   const filtered = data?.tasks.filter(t => {
-    const matchesStatus = !status
-      || (status === 'unseen' ? t.vistaPorMecanico === false
-        : status === 'active' ? ['Pendiente', 'En_Trabajo'].includes(t.estado)
-          : status === 'done' ? ['Completada', 'Aprobada'].includes(t.estado)
-            : t.estado === status)
-    return matchesStatus && `${t.tipo_tarea} ${t.patente_camion} ${t.mecanicos || ''}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es'))
+    const matchesStatus = !selectedStatus
+      || (selectedStatus === 'unseen' ? t.estado === 'Pendiente'
+        : selectedStatus === 'course' ? ['En_Trabajo', 'Esperando_Repuesto'].includes(t.estado)
+        : selectedStatus === 'todo' ? t.estado === 'Pendiente'
+          : selectedStatus === 'history' ? ['Completada', 'Aprobada'].includes(t.estado)
+            : selectedStatus === 'active' ? ['Pendiente', 'En_Trabajo', 'Esperando_Repuesto'].includes(t.estado)
+              : selectedStatus === 'done' ? ['Completada', 'Aprobada'].includes(t.estado)
+            : t.estado === selectedStatus)
+    const searchFields = mechanic && homeView
+      ? `${t.patente_camion || ''} ${t.numero || ''} Unidad ${t.numero || ''}`
+      : `${t.tipo_tarea} ${t.patente_camion} ${t.mecanicos || ''}`
+    const matchesSearch = searchFields.toLocaleLowerCase('es').includes(search.trim().toLocaleLowerCase('es'))
+    return matchesStatus && matchesSearch
   }) || []
-  const counts = data ? ['Pendiente', 'En_Trabajo', 'Completada', 'Aprobada'].map(state => ({ state, total: data.tasks.filter(t => t.estado === state).length })) : []
+  const counts = data ? ['Pendiente', 'En_Trabajo', 'Esperando_Repuesto', 'Completada', 'Aprobada'].map(state => ({ state, total: data.tasks.filter(t => t.estado === state).length })) : []
   const mechanicOrders = sortMechanicOrders(filtered)
+  const mechanicVisibleUrgentCount = mechanicOrders.filter(task => ['alta', 'urgente'].includes(String(task.prioridad || '').toLocaleLowerCase('es'))).length
   const unseenOrdersCount = data?.tasks.filter(task => task.vistaPorMecanico === false).length || 0
   const mechanicCompletedOrders = (data?.tasks || []).filter(task => ['Completada', 'Aprobada'].includes(task.estado)).sort((left, right) => String(right.fecha_completada || right.fecha_creacion).localeCompare(String(left.fecha_completada || left.fecha_creacion)))
   const activeTaskCount = data?.tasks.filter(task => ['Pendiente', 'En_Trabajo'].includes(task.estado)).length || 0
   const pendingApprovalCount = data?.tasks.filter(task => task.estado === 'Completada').length || 0
+  const waitingPartsCount = data?.tasks.filter(task => task.estado === 'Esperando_Repuesto').length || 0
   const lowStockItems = data?.inventory.filter(item => ['BAJO', 'CRITICO'].includes(item.stock_estado)) || []
   const mechanicProfiles = data?.kpis?.tareasMecanico || []
   const selectedMechanicProfile = mechanicProfiles.find(item => String(item.id) === String(selectedMechanic)) || mechanicProfiles[0]
@@ -481,7 +506,7 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
   const taskActions = task => <div className="actions">
     {admin && <Button variant="danger" onClick={() => setDeletion({ url: `/api/tareas/eliminar/${task.id}`, label: `la tarea «${task.tipo_tarea}»` })}>Eliminar</Button>}
     {mechanic && task.estado === 'Pendiente' && <Button onClick={() => action(() => request('put', `/api/tareas/estado/${task.id}`, { estado: 'En_Trabajo' }), 'Tarea iniciada.')}>Iniciar tarea</Button>}
-    {(admin || chief || mechanic && task.estado === 'En_Trabajo' || manager && ['Completada', 'Aprobada'].includes(task.estado)) && <Button variant="secondary" onClick={() => { setNotice(null); setDetail(task) }}>Ver detalle</Button>}
+    {(admin || chief || mechanic && ['En_Trabajo', 'Esperando_Repuesto'].includes(task.estado) || manager && ['Esperando_Repuesto', 'Completada', 'Aprobada'].includes(task.estado)) && <Button variant="secondary" onClick={() => { setNotice(null); setDetail(task) }}>Ver detalle</Button>}
   </div>
   const openInspection = (truck = '') => {
     setNotice(null)
@@ -494,7 +519,17 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
     setInspectionDialogOpen(false)
     if (inspectionReturnTab.current === 'vehicles') setFleetTab('vehicles')
   }
-  const recordEditor = kind => editor?.kind === kind && <RecordForm key={editor.initial?.id || editor.initial?.patente || kind} kind={kind} initial={editor.initial} mechanics={data.mechanics} trucks={data.trucks.filter(truck => truck.estado_operativo === 'activo')} showTaskPriority={manager} onCancel={() => setEditor(null)} onSubmit={async form => {
+  const recordEditor = kind => editor?.kind === kind && kind === 'task' ? <Modal title={editor.initial ? 'Editar orden de trabajo' : 'Nueva orden de trabajo'} className="ot-create-dialog" onClose={() => setEditor(null)}><RecordForm key={editor.initial?.id || 'new-task'} kind={kind} initial={editor.initial} mechanics={data.mechanics} trucks={data.trucks.filter(truck => truck.estado_operativo === 'activo')} showTaskPriority={manager} onCancel={() => setEditor(null)} onSubmit={async form => {
+    const group = { truck: 'camiones', user: 'usuarios', task: 'tareas' }[kind]
+    const id = kind === 'truck' ? encodeURIComponent(editor.initial?.patente) : editor.initial?.id
+    const url = editor.initial ? `/api/${group}/editar/${id}` : `/api/${group}/${kind === 'task' ? 'crear' : 'agregar'}`
+    if (await action(() => request(editor.initial ? 'put' : 'post', url, kind === 'task' ? { ...form, created_by: usuario.id } : form), kind === 'task' && !editor.initial ? null : result => result?.mensaje || 'Registro guardado correctamente.')) {
+      setEditor(null)
+      if (!editor.initial) {
+        await load()
+      }
+    }
+  }} /></Modal> : editor?.kind === kind && <RecordForm key={editor.initial?.id || editor.initial?.patente || kind} kind={kind} initial={editor.initial} mechanics={data.mechanics} trucks={data.trucks.filter(truck => truck.estado_operativo === 'activo')} showTaskPriority={manager} onCancel={() => setEditor(null)} onSubmit={async form => {
     const group = { truck: 'camiones', user: 'usuarios', task: 'tareas' }[kind]
     const id = kind === 'truck' ? encodeURIComponent(editor.initial?.patente) : editor.initial?.id
     const url = editor.initial ? `/api/${group}/editar/${id}` : `/api/${group}/${kind === 'task' ? 'crear' : 'agregar'}`
@@ -520,7 +555,7 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
     </div>}
     <nav id="main-nav" className="app-nav" aria-label="Navegación principal">{navigation.map(group => <div className="nav-group" key={group.label}><span className="nav-group-label">{group.label}</span><div className="nav-group-links">{group.items.map(([id, label]) => <button type="button" key={id} aria-current={activeSection === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}</button>)}</div></div>)}</nav>
     <main id="main-content" className={`main-content ${tasksView ? `main-content-tasks${manager ? ' main-content-tasks-encargado' : ''}` : ''} ${homeView && manager ? 'main-content-manager-home' : ''} ${homeView && mechanic ? 'main-content-mechanic-home' : ''}`} tabIndex={-1}>
-      <div className="page-intro"><p className="eyebrow">TRAVEL TRANS · OPERACIONES</p><h1>{homeView ? mechanic ? 'Mis Órdenes' : 'Inicio' : tasksView ? (mechanic ? 'Historial de órdenes' : 'Tareas') : mechanicsView ? (manager ? 'Equipo' : 'Mecánicos') : usersView ? 'Gestión de usuarios' : maintenanceReportsView ? 'Reportes de mantenimiento' : inventoryView ? 'Bodega' : fleetView ? 'Flota' : 'Control de mantenimiento'}</h1><p>{homeView ? mechanic ? 'Gestiona tus trabajos asignados y registra tus avances.' : manager ? 'Estado crítico y acciones inmediatas del taller.' : 'Resumen informativo de los módulos del taller.' : tasksView ? mechanic ? 'Consulta tus órdenes finalizadas y aprobadas.' : 'Asigna trabajos y consulta su estado y avance.' : mechanicsView ? 'Disponibilidad e historial de trabajos del equipo.' : usersView ? 'Agrega cuentas de usuario, actualiza sus datos o elimina cuentas.' : inventoryView ? 'Ingreso de productos, solicitudes de compra y reportes de inventario.' : fleetView ? 'Camiones activos e inspecciones previas de la flota.' : mechanic ? 'Revisa tus tareas, registra avances y mantén la flota en movimiento.' : 'Tu flota, tu equipo y cada tarea en un solo lugar.'}</p></div>
+      <div className="page-intro"><p className="eyebrow">TRAVEL TRANS • OPERACIONES</p><h1>{homeView ? mechanic ? 'Mis Órdenes' : 'Inicio' : tasksView ? (mechanic ? 'Historial de órdenes' : 'Tareas') : mechanicsView ? (manager ? 'Equipo' : 'Mecánicos') : usersView ? 'Gestión de usuarios' : maintenanceReportsView ? 'Reportes de mantenimiento' : inventoryView ? 'Bodega' : fleetView ? 'Flota' : 'Control de mantenimiento'}</h1>{!(homeView && mechanic) && <p>{homeView ? manager ? 'Estado crítico y acciones inmediatas del taller.' : 'Resumen informativo de los módulos del taller.' : tasksView ? mechanic ? 'Consulta tus órdenes finalizadas y aprobadas.' : 'Asigna trabajos y consulta su estado y avance.' : mechanicsView ? 'Disponibilidad e historial de trabajos del equipo.' : usersView ? 'Agrega cuentas de usuario, actualiza sus datos o elimina cuentas.' : inventoryView ? 'Ingreso de productos, solicitudes de compra y reportes de inventario.' : fleetView ? 'Camiones activos e inspecciones previas de la flota.' : mechanic ? 'Revisa tus tareas, registra avances y mantén la flota en movimiento.' : 'Tu flota, tu equipo y cada tarea en un solo lugar.'}</p>}</div>
       {mechanic && homeView && unseenOrdersCount > 0 && <div className="mechanic-unseen-banner" role="status">
         <span className="mechanic-unseen-banner-icon" aria-hidden="true">🔔</span>
         <strong>Tienes {unseenOrdersCount} {unseenOrdersCount === 1 ? 'orden nueva' : 'órdenes nuevas'} sin revisar</strong>
@@ -660,6 +695,22 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
             <Button className="manager-quick-action" onClick={() => { navigate('tareas'); setEditor({ kind: 'task' }) }}>＋ Nueva OT / Asignar</Button>
             <Button variant="secondary" className="manager-quick-action manager-quick-action-secondary" onClick={() => { purchaseRequestJump.current = true; navigate('bodega') }}>＋ Solicitar Repuesto</Button>
           </div>
+          <div className="manager-operational-alerts" aria-label="Alertas operativas prioritarias">
+            <section className="manager-urgent-block manager-parts-alert">
+              <header><span aria-hidden="true">📦</span><div><p>Detenidas por repuesto</p><strong>{waitingPartsCount}</strong></div></header>
+              {waitingPartsCount ? data.tasks.filter(task => task.estado === 'Esperando_Repuesto').map(task => <article key={task.id}>
+                <div><strong>{task.patente_camion}</strong><span>Unidad {task.numero || '—'} · OT-{String(task.id).padStart(4, '0')}</span><small>{task.motivo_pausa_detalle || 'Componente no informado'}{task.pausa_urgente ? ' · URGENTE' : ''}</small></div>
+                <Button disabled={busy} onClick={async () => { if (await action(() => request('put', `/api/tareas/${task.id}/repuesto-entregado`, {}), 'Repuesto entregado. La OT volvió a Pendiente.')) await load() }}>📦 Marcar Repuesto Entregado</Button>
+              </article>) : <p className="manager-alert-empty">No hay OTs detenidas por repuesto.</p>}
+            </section>
+            <section className="manager-urgent-block manager-review-alert">
+              <header><span aria-hidden="true">✓</span><div><p>OTs listas para revisión</p><strong>{pendingApprovalCount}</strong></div></header>
+              {pendingApprovalCount ? data.tasks.filter(task => task.estado === 'Completada').map(task => <article key={task.id}>
+                <div><strong>{task.patente_camion}</strong><span>OT-{String(task.id).padStart(4, '0')} · {task.tipo_tarea}</span></div>
+                <Button variant="secondary" onClick={() => { setNotice(null); setDetail(task) }}>Revisar OT ›</Button>
+              </article>) : <p className="manager-alert-empty">No hay OTs pendientes de aprobación.</p>}
+            </section>
+          </div>
           <div className="manager-kpi-grid" aria-label="Indicadores del taller">
             <button type="button" className="manager-kpi-card" aria-label={`OTs activas: ${activeTaskCount}. Ver tareas activas`} onClick={() => navigate('tareas', { taskStatus: 'active' })}>
               <span>OTs activas</span><strong>{activeTaskCount}</strong><small>Ver tareas activas <span aria-hidden="true">›</span></small>
@@ -683,24 +734,42 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
             : <p className="manager-stock-clear" role="status">Sin alertas de stock bajo o crítico.</p>}
         </section>}
         {homeView && mechanic && <section className="mechanic-home-workspace" aria-label="Órdenes de trabajo asignadas">
-          <div className="mechanic-task-summary" aria-label="Filtrar órdenes por estado">
+          <div className="mechanic-task-tabs" aria-label="Filtrar órdenes por estado">
             {[
-              ['', 'Todas', '▤', data.tasks.length, 'all'],
-              ['unseen', 'Sin ver', '◉', unseenOrdersCount, 'unseen'],
-              ['En_Trabajo', 'En Trabajo', '⚒', data.tasks.filter(task => task.estado === 'En_Trabajo').length, 'progress'],
-              ['Completada', 'Por Aprobar', '◷', pendingApprovalCount, 'approval'],
-            ].map(([state, label, icon, count, variant]) => <button key={state || 'all'} type="button" className={`mechanic-filter-card mechanic-filter-${variant}${status === state ? ' is-active' : ''}`} aria-pressed={status === state} onClick={() => setStatus(status === state ? '' : state)}>
-              <span className="mechanic-filter-icon" aria-hidden="true">{icon}</span><strong>{count}</strong><span>{label}</span>
+              ['unseen', 'Nuevas', mechanicNewOrdersCount],
+              ['course', 'En Curso', mechanicCourseOrdersCount],
+            ].map(([state, label, count]) => <button key={state} type="button" className={selectedStatus === state ? 'is-active' : ''} aria-pressed={selectedStatus === state} onClick={() => setStatus(state)}>
+              {label} <strong>{count}</strong>
             </button>)}
           </div>
+          <div className="mechanic-order-filters">
+            <label className="mechanic-order-search">
+              <span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m16 16 4 4" /></svg></span>
+              <span className="mechanic-sr-only">Buscar por patente o número de unidad</span>
+              <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar patente o unidad" />
+              {search && <button type="button" aria-label="Limpiar búsqueda" onClick={() => setSearch('')}>×</button>}
+            </label>
+            {selectedStatus === 'course' && mechanicVisibleUrgentCount > 0 && <span className="mechanic-urgent-summary" aria-label={`${mechanicVisibleUrgentCount} órdenes urgentes en curso${search ? ' que coinciden con la búsqueda' : ''}`}><i aria-hidden="true" />{mechanicVisibleUrgentCount} urgentes</span>}
+          </div>
           {mechanicDemoMode && <p className="mechanic-demo-note" role="note">Vista de demostración: los cambios son locales y no modifican OTs reales.</p>}
-          <div className="mechanic-orders-heading"><h2>Órdenes asignadas</h2><span>{mechanicOrders.length}</span></div>
-          {!mechanicOrders.length ? <Empty>{data.tasks.length ? 'No tienes órdenes en este estado.' : 'Aún no tienes órdenes de trabajo asignadas.'}</Empty> : <div className="mechanic-task-list" aria-label="Órdenes asignadas">
-            {mechanicOrders.map(task => <MechanicOrderCard key={task.id} task={task} busy={busy} onOpen={() => { setNotice(null); markTaskAsSeen(task, true); setDetail(task) }} onStart={async () => {
+          {!mechanicOrders.length ? <div className="mechanic-orders-empty" role="status">
+            <span className="mechanic-orders-empty-icon" aria-hidden="true">{selectedStatus === 'unseen' && mechanicNewOrdersCount === 0 ? '✓' : '⌕'}</span>
+            <strong>{selectedStatus === 'unseen' && mechanicNewOrdersCount === 0 && !search ? 'No tienes órdenes nuevas por ahora' : data.tasks.length === 0 ? 'Aún no tienes órdenes asignadas' : search ? 'No encontramos órdenes' : 'Sin órdenes en esta vista'}</strong>
+            <span>{search ? 'Prueba con otra patente o número de unidad.' : selectedStatus === 'unseen' && mechanicNewOrdersCount === 0 ? mechanicCourseOrdersCount ? 'Puedes consultar tus trabajos activos en En Curso.' : 'Cuando te asignen una OT, aparecerá aquí.' : data.tasks.length === 0 ? 'Cuando te asignen una OT, aparecerá aquí.' : 'No hay órdenes que coincidan con esta vista.'}</span>
+            {selectedStatus === 'unseen' && mechanicNewOrdersCount === 0 && mechanicCourseOrdersCount > 0 && <Button type="button" variant="secondary" className="mechanic-orders-empty-action" onClick={() => { setSearch(''); setStatus('course') }}>Ir a órdenes en curso</Button>}
+          </div> : <div className="mechanic-task-list" aria-label="Órdenes asignadas">
+            {mechanicOrders.map(task => <MechanicOrderCard key={task.id} task={task} busy={busy} onOpen={() => {
+              setNotice(null)
+              if (!(task.estado === 'Pendiente' && task.vistaPorMecanico === false)) markTaskAsSeen(task, true)
+              setStatus(task.estado === 'Pendiente' && task.vistaPorMecanico === false ? 'unseen' : status)
+              setDetail(task)
+            }} onStart={async () => {
               const started = await startMechanicTask(task)
               if (!mechanicDemoMode && !started) return
               await markTaskAsSeen(task, true)
-              setDetail({ ...task, estado: 'En_Trabajo', vistaPorMecanico: true, fecha_inicio: new Date().toISOString() })
+              const executionTask = { ...task, estado: 'En_Trabajo', vistaPorMecanico: true, fecha_inicio: task.fecha_inicio || new Date().toISOString() }
+              setStatus('course')
+              setDetail(executionTask)
             }} onManage={() => { setNotice(null); markTaskAsSeen(task, true); setDetail(task) }} />)}
           </div>}
         </section>}
@@ -743,13 +812,13 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
                 return <article key={task.id} className={`task-mobile-row ${task.vencida ? 'task-mobile-row-overdue' : ''} ${canOpen ? 'task-mobile-row-clickable' : ''}`} role={canOpen ? 'button' : undefined} tabIndex={canOpen ? 0 : undefined} onClick={open} onKeyDown={event => { if (canOpen && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open() } }}>
                   <span className={`task-row-status-icon task-row-status-${task.estado}`} aria-hidden="true">{task.estado === 'Pendiente' ? '◷' : task.estado === 'En_Trabajo' ? '◌' : '✓'}</span>
                   <span className="task-row-main"><strong>{task.tipo_tarea}</strong><span>🚚 Camión {task.numero || task.patente_camion}{task.numero ? ` · ${task.patente_camion}` : ''}</span><span>♟ {task.mecanicos || (mechanic ? usuario.nombre : 'Sin mecánico asignado')}</span></span>
-                  <span className="task-row-meta"><span className={`task-row-state-label task-row-state-${task.estado}`}><i />{task.estado === 'En_Trabajo' ? 'En progreso' : task.estado === 'Aprobada' ? 'Completada' : task.estado === 'Completada' ? 'Por aprobar' : 'Pendiente'}</span><span className="task-row-date">▦ {date(task.fecha_limite)}</span><span className={`task-row-priority task-priority-${task.prioridad || 'Media'}`}>⚑ {task.prioridad || 'Media'}</span>{!!task.vencida && <span className="task-row-overdue">Atrasada</span>}</span>
+                  <span className="task-row-meta"><span className={`task-row-state-label task-row-state-${task.estado}`}><i />{task.estado === 'En_Trabajo' ? 'En progreso' : task.estado === 'Aprobada' ? 'Completada' : task.estado === 'Completada' ? 'Por aprobar' : 'Pendiente'}</span><span className="task-row-created">Creada {task.ot_created_at ? dateTime(task.ot_created_at) : date(task.fecha_creacion)}</span><span className="task-row-date">Entrega {date(task.fecha_limite)}</span><span className={`task-row-priority task-priority-${task.prioridad || 'Media'}`}>⚑ {task.prioridad || 'Media'}</span>{!!task.vencida && <span className="task-row-overdue">Atrasada</span>}</span>
                   <span className="task-row-chevron" aria-hidden="true">›</span>
                   <span className="task-row-actions" onClick={event => event.stopPropagation()}>{taskActions(task)}</span>
                 </article>
               })}
             </div>
-            <div className="task-desktop-list">{admin || chief ? <Table label="Tareas de mantenimiento" headings={['Tarea', 'Patente', 'Fecha límite', ...(manager ? ['Prioridad'] : []), 'Estado', 'Acciones']}>{filtered.map(t => <tr key={t.id}><td><strong>{t.tipo_tarea}</strong>{!!t.vencida && <small className="overdue">Aplazada {t.veces_aplazada} {Number(t.veces_aplazada) === 1 ? 'vez' : 'veces'}</small>}</td><td>{t.patente_camion}</td><td>{date(t.fecha_limite)}</td>{manager && <td>{t.prioridad || 'Media'}</td>}<td><Status value={t.estado} /></td><td>{taskActions(t)}</td></tr>)}</Table> : <div className="task-grid">{filtered.map(t => <article key={t.id} className={`task-card ${t.vencida ? 'task-overdue' : ''}`}><div className="section-heading"><h3>{t.tipo_tarea}</h3><Status value={t.estado} /></div><p className="detail-meta">{t.patente_camion} · {t.modelo}</p><p className="detail-meta">Fecha límite: {date(t.fecha_limite)}</p>{manager && <p className={`detail-meta task-priority-${t.prioridad || 'Media'}`}>Prioridad: {t.prioridad || 'Media'}</p>}{!!t.vencida && <p className="overdue">Aplazada {t.veces_aplazada} {Number(t.veces_aplazada) === 1 ? 'vez' : 'veces'}</p>}{t.descripcion && <p className="detail-description">{t.descripcion}</p>}{taskActions(t)}</article>)}</div>}</div>
+            <div className="task-desktop-list">{admin || chief ? <Table label="Tareas de mantenimiento" headings={['Tarea', 'Patente', 'Creada', 'Fecha límite', ...(manager ? ['Prioridad'] : []), 'Estado', 'Acciones']}>{filtered.map(t => <tr key={t.id}><td><strong>{t.tipo_tarea}</strong>{!!t.vencida && <small className="overdue">Aplazada {t.veces_aplazada} {Number(t.veces_aplazada) === 1 ? 'vez' : 'veces'}</small>}</td><td>{t.patente_camion}</td><td>{t.ot_created_at ? dateTime(t.ot_created_at) : date(t.fecha_creacion)}</td><td>{date(t.fecha_limite)}</td>{manager && <td>{t.prioridad || 'Media'}</td>}<td><Status value={t.estado} /></td><td>{taskActions(t)}</td></tr>)}</Table> : <div className="task-grid">{filtered.map(t => <article key={t.id} className={`task-card ${t.vencida ? 'task-overdue' : ''}`}><div className="section-heading"><h3>{t.tipo_tarea}</h3><Status value={t.estado} /></div><p className="detail-meta">{t.patente_camion} · {t.modelo}</p><p className="detail-meta">Creada: {t.ot_created_at ? dateTime(t.ot_created_at) : date(t.fecha_creacion)}</p><p className="detail-meta">Fecha límite: {date(t.fecha_limite)}</p>{manager && <p className={`detail-meta task-priority-${t.prioridad || 'Media'}`}>Prioridad: {t.prioridad || 'Media'}</p>}{!!t.vencida && <p className="overdue">Aplazada {t.veces_aplazada} {Number(t.veces_aplazada) === 1 ? 'vez' : 'veces'}</p>}{t.descripcion && <p className="detail-description">{t.descripcion}</p>}{taskActions(t)}</article>)}</div>}</div>
           </>}
           {manager && canCreate && <Button className="task-mobile-new" onClick={() => setEditor({ kind: 'task' })}>＋ Nueva tarea</Button>}
         </Section>}
@@ -784,7 +853,20 @@ export default function Dashboard({ usuario, onLogout, onUpdateUser, initialNoti
         <div className="actions"><Button type="submit" disabled={profileBusy}>{profileBusy ? 'Guardando…' : 'Guardar perfil'}</Button><Button variant="secondary" disabled={profileBusy} onClick={() => setProfileOpen(false)}>Cancelar</Button></div>
       </form>
     </div></Modal>}
-    {detail && <TaskDetail key={detail.id} task={detail} role={usuario.rol} busy={busy} notice={notice} onClose={() => setDetail(null)} onAction={action} demoMode={mechanicDemoMode && mechanic} onDemoFinish={completeDemoTask} />}
+    {detail && <TaskDetail key={detail.id} task={detail} role={usuario.rol} busy={busy} notice={notice} onStartExecution={async (task, alreadyStarted = false) => {
+      if (!alreadyStarted) {
+        const started = await startMechanicTask(task)
+        if (!mechanicDemoMode && !started) return
+      } else if (mechanicDemoMode) {
+        setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? { ...item, estado: 'En_Trabajo', fecha_inicio: new Date().toISOString(), vistaPorMecanico: true } : item) }))
+      }
+      await markTaskAsSeen(task, true)
+      setStatus('course')
+      setDetail({ ...task, estado: 'En_Trabajo', vistaPorMecanico: true, fecha_inicio: task.fecha_inicio || new Date().toISOString() })
+    }} onClose={() => {
+      if (mechanic && detail.estado === 'Pendiente' && detail.vistaPorMecanico === false) setStatus('unseen')
+      setDetail(null)
+    }} onAction={action} demoMode={mechanicDemoMode && mechanic} onDemoFinish={completeDemoTask} />}
     {truckProfile && <TruckProfile truck={truckProfile} inspections={data?.inspections || []} onClose={() => setTruckProfile(null)} />}
     {deletion && <Modal title="Confirmar eliminación" onClose={() => !busy && setDeletion(null)}><div className="modal-content"><h2>Confirmar eliminación</h2><p className="detail-description">¿Quieres eliminar {deletion.label}? Esta acción no se puede deshacer.</p>{notice?.error && <p role="alert" className="notice notice-error">{notice.message}</p>}<div className="actions"><Button variant="danger" disabled={busy} onClick={async () => { if (await action(() => request('delete', deletion.url), 'Registro eliminado.')) setDeletion(null) }}>Eliminar</Button><Button variant="secondary" disabled={busy} onClick={() => setDeletion(null)}>Cancelar</Button></div></div></Modal>}
     {busy && <p role="status" className="request-status">Procesando…</p>}

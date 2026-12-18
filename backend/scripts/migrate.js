@@ -177,6 +177,25 @@ async function migrate(pool) {
     await addColumn('checklists', 'tts_ejecucion', 'INT NULL UNIQUE');
     await runSqlFile(lock, path.join(__dirname, '../migrations/011_tarea_avances.sql'));
     await addColumn('tareas', 'motivo_pausa', "ENUM('repuesto','otro') NULL");
+    await lock.query("ALTER TABLE tareas MODIFY estado ENUM('Pendiente','En_Trabajo','Esperando_Repuesto','Completada','Aprobada') NOT NULL DEFAULT 'Pendiente'");
+    await addColumn('tareas', 'motivo_pausa_detalle', 'VARCHAR(1000) NULL');
+    await addColumn('tareas', 'pausa_urgente', 'BOOLEAN NOT NULL DEFAULT FALSE');
+    await addColumn('tareas', 'repuesto_listo', 'BOOLEAN NOT NULL DEFAULT FALSE');
+    await addColumn('tareas', 'fecha_repuesto_entregado', 'DATETIME NULL');
+    await addColumn('tareas', 'ot_created_at', 'DATETIME NULL');
+    await lock.query('UPDATE tareas SET ot_created_at = COALESCE(fecha_inicio, UTC_TIMESTAMP()) WHERE ot_created_at IS NULL');
+    await lock.query(`CREATE TABLE IF NOT EXISTS tarea_eventos (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      id_tarea INT NOT NULL,
+      id_usuario INT NULL,
+      tipo VARCHAR(50) NOT NULL,
+      detalle VARCHAR(1000) NOT NULL,
+      monto DECIMAL(12,2) NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_tarea_eventos_tarea_fecha (id_tarea, created_at),
+      CONSTRAINT fk_tarea_eventos_tarea FOREIGN KEY (id_tarea) REFERENCES tareas(id) ON DELETE CASCADE,
+      CONSTRAINT fk_tarea_eventos_usuario FOREIGN KEY (id_usuario) REFERENCES usuarios(id) ON DELETE SET NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
     await addColumn('evidencia', 'id_avance', 'INT NULL');
     const [advanceEvidenceIndexes] = await lock.execute(
       "SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'evidencia' AND INDEX_NAME = 'idx_evidencia_avance'",
